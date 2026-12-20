@@ -35,7 +35,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:layout_marginBottom="16dp"
-        android:text="Calibrate tire pressures, tank capacity and emergency SOS for your exact Bajaj or Rouser model."
+        android:text="Calibrate tire pressures, tank capacity and emergency SOS for your Pulsar N160."
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
@@ -230,7 +230,7 @@
                 android:id="@+id/tvPreviewTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Pulsar NS200 Specs Preview"
+                android:text="Pulsar N160 Specs Preview"
                 android:textColor="@color/wine_red_light"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -240,7 +240,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="199.5cc Triple Spark 4V Liquid-Cooled"
+                android:text="164.82cc DTS-i Oil-Cooled"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />
 

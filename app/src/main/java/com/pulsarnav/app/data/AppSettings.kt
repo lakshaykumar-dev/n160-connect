@@ -94,6 +94,12 @@ class AppSettings(context: Context) {
         const val KEY_AUTO_WIFI_MIRROR_ENABLED = "auto_wifi_mirror_enabled"
         const val KEY_CLUSTER_CONSOLE_TYPE = "cluster_console_type"
         const val KEY_LCD_USE_GENERAL_V2 = "lcd_use_general_v2"
+        const val KEY_WELCOME_RIDER_ENABLED = "n160_welcome_rider_enabled"
+        const val KEY_LOW_BATTERY_ALERT_ENABLED = "n160_low_battery_alert_enabled"
+        const val KEY_SERVICE_METER_ALERT_ENABLED = "n160_service_meter_alert_enabled"
+        const val KEY_FAMILY_EMAIL = "n160_family_email"
+        const val KEY_FAMILY_PHONE = "n160_family_phone"
+        const val KEY_AUTO_RIDE_START_SMS = "n160_auto_ride_start_sms"
 
         const val CLUSTER_CONSOLE_AUTO = "auto"
         const val CLUSTER_CONSOLE_TFT = "tft"
@@ -386,7 +392,7 @@ class AppSettings(context: Context) {
         }
 
     var appTheme: String
-        get() = prefs.getString(KEY_APP_THEME, THEME_WINE_RED) ?: THEME_WINE_RED
+        get() = prefs.getString(KEY_APP_THEME, THEME_AMOLED) ?: THEME_AMOLED
         set(value) {
             prefs.edit().putString(KEY_APP_THEME, value).apply()
         }
@@ -420,7 +426,7 @@ class AppSettings(context: Context) {
     fun getCustomAccentColor(): Int = android.graphics.Color.rgb(customAccentRed, customAccentGreen, customAccentBlue)
 
     var isDarkMode: Boolean
-        get() = getSafeBoolean(KEY_DARK_MODE, true)
+        get() = getSafeBoolean(KEY_DARK_MODE, false)
         set(value) {
             prefs.edit().putBoolean(KEY_DARK_MODE, value).apply()
         }
@@ -454,9 +460,9 @@ class AppSettings(context: Context) {
         }
 
     var selectedModelId: String
-        get() = prefs.getString(KEY_SELECTED_MODEL_ID, "ns200") ?: "ns200"
-        set(value) {
-            prefs.edit().putString(KEY_SELECTED_MODEL_ID, value).apply()
+        get() = "n160"
+        set(@Suppress("UNUSED_PARAMETER") value) {
+            prefs.edit().putString(KEY_SELECTED_MODEL_ID, "n160").apply()
         }
 
     var selectedCountryCode: String
@@ -514,7 +520,7 @@ class AppSettings(context: Context) {
     }
 
     var bikeName: String
-        get() = prefs.getString(KEY_BIKE_NAME, "Pulsar NS200") ?: "Pulsar NS200"
+        get() = prefs.getString(KEY_BIKE_NAME, "Pulsar N160") ?: "Pulsar N160"
         set(value) {
             prefs.edit().putString(KEY_BIKE_NAME, value).apply()
         }
@@ -526,7 +532,7 @@ class AppSettings(context: Context) {
         }
 
     var bikeModelSpec: String
-        get() = prefs.getString(KEY_BIKE_SPEC, "BS6 DTS-i 200cc") ?: "BS6 DTS-i 200cc"
+        get() = prefs.getString(KEY_BIKE_SPEC, "164.82cc DTS-i Oil-Cooled (16.0 PS / 14.65 Nm)") ?: "164.82cc DTS-i Oil-Cooled (16.0 PS / 14.65 Nm)"
         set(value) {
             prefs.edit().putString(KEY_BIKE_SPEC, value).apply()
         }
@@ -682,23 +688,15 @@ class AppSettings(context: Context) {
         }
 
     var isAutoWifiMirrorEnabled: Boolean
-        get() = getSafeBoolean(KEY_AUTO_WIFI_MIRROR_ENABLED, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_AUTO_WIFI_MIRROR_ENABLED, value).apply()
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) {
+            prefs.edit().putBoolean(KEY_AUTO_WIFI_MIRROR_ENABLED, false).apply()
         }
 
     var clusterConsoleType: String
-        get() = when (getSafeString(KEY_CLUSTER_CONSOLE_TYPE, CLUSTER_CONSOLE_AUTO)) {
-            CLUSTER_CONSOLE_TFT -> CLUSTER_CONSOLE_TFT
-            CLUSTER_CONSOLE_LCD -> CLUSTER_CONSOLE_LCD
-            else -> CLUSTER_CONSOLE_AUTO
-        }
-        set(value) {
-            val normalized = when (value) {
-                CLUSTER_CONSOLE_TFT, CLUSTER_CONSOLE_LCD -> value
-                else -> CLUSTER_CONSOLE_AUTO
-            }
-            prefs.edit().putString(KEY_CLUSTER_CONSOLE_TYPE, normalized).apply()
+        get() = CLUSTER_CONSOLE_LCD
+        set(@Suppress("UNUSED_PARAMETER") value) {
+            prefs.edit().putString(KEY_CLUSTER_CONSOLE_TYPE, CLUSTER_CONSOLE_LCD).apply()
         }
 
     var isTftCastAutoOpenMapsEnabled: Boolean
@@ -757,10 +755,51 @@ class AppSettings(context: Context) {
         }
 
     var isLcdUseGeneralV2Enabled: Boolean
-        get() = getSafeBoolean(KEY_LCD_USE_GENERAL_V2, false)
+        get() = getSafeBoolean(KEY_LCD_USE_GENERAL_V2, true)
         set(value) {
             prefs.edit().putBoolean(KEY_LCD_USE_GENERAL_V2, value).apply()
         }
+
+    var isWelcomeRiderEnabled: Boolean
+        get() = getSafeBoolean(KEY_WELCOME_RIDER_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_WELCOME_RIDER_ENABLED, value).apply()
+        }
+
+    var isLowBatteryAlertEnabled: Boolean
+        get() = getSafeBoolean(KEY_LOW_BATTERY_ALERT_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOW_BATTERY_ALERT_ENABLED, value).apply()
+        }
+
+    var isServiceMeterAlertEnabled: Boolean
+        get() = getSafeBoolean(KEY_SERVICE_METER_ALERT_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SERVICE_METER_ALERT_ENABLED, value).apply()
+        }
+
+    var familyEmail: String
+        get() = getSafeString(KEY_FAMILY_EMAIL, "")
+        set(value) {
+            prefs.edit().putString(KEY_FAMILY_EMAIL, value.trim()).apply()
+        }
+
+    var familyPhone: String
+        get() = getSafeString(KEY_FAMILY_PHONE, "")
+        set(value) {
+            prefs.edit().putString(KEY_FAMILY_PHONE, value.trim()).apply()
+        }
+
+    var isAutoRideStartSmsEnabled: Boolean
+        get() = getSafeBoolean(KEY_AUTO_RIDE_START_SMS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_RIDE_START_SMS, value).apply()
+        }
+
+    fun getWelcomeMeterText(): String {
+        val cleanName = riderName.trim().take(22)
+        return if (cleanName.isNotEmpty()) "Welcome $cleanName" else "Ride Safe"
+    }
 
     var homeLat: Double
         get() = getSafeString(KEY_HOME_LAT, "0.0").toDoubleOrNull() ?: 0.0

@@ -32,8 +32,8 @@ sealed class UpdateCheckResult {
  * Checks the GitHub repository's latest release and provides a direct APK or release-page URL.
  */
 object AppUpdateChecker {
-    const val REPO_OWNER = "nikhilmaity00"
-    const val REPO_NAME = "pulsarnav"
+    const val REPO_OWNER = "lakshaykumar-dev"
+    const val REPO_NAME = "pulsarnav-n160"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val LATEST_RELEASE_PAGE_URL =

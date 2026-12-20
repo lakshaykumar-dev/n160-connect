@@ -160,6 +160,7 @@ object CockpitThemeApplier {
         val contentCards: List<MaterialCardView> = listOf(
             cockpit.cardHeroRange,
             cockpit.cardConnection,
+            cockpit.cardLiveRideCompanion,
             cockpit.cardTftWifiMirror,
             cockpit.cardEmergencyHome,
             cockpit.cardQuickHome,
@@ -213,14 +214,14 @@ object CockpitThemeApplier {
             card.strokeColor = if (isSelected) theme.accentColor else theme.cardBorderColor
             card.strokeWidth = dpToPx(context, if (isSelected) 2 else 1)
         }
-        account.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "Pure OLED Black"
+        account.tvThemeAmoledTitle.text = if (theme.isLight) "MILO Lavender" else "Pure OLED Black"
         account.viewThemeAmoledDot.backgroundTintList = null
         account.viewThemeAmoledDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(if (theme.isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#000000"))
+            setColor(if (theme.isLight) Color.parseColor("#AD98C6") else Color.parseColor("#000000"))
             setStroke(
                 dpToPx(context, 2),
-                if (theme.isLight) Color.parseColor("#94A3B8") else Color.parseColor("#52525B")
+                if (theme.isLight) Color.parseColor("#8C77AD") else Color.parseColor("#52525B")
             )
         }
 
@@ -276,7 +277,11 @@ object CockpitThemeApplier {
             chip.setTextColor(Color.parseColor(colors.second))
         }
 
-        // 6. Cockpit Tab Elements
+        // 6. Cockpit Tab Elements (MILO Soft Hero Tint in Light Mode)
+        if (theme.isLight) {
+            cockpit.cardHeroRange.setCardBackgroundColor(Color.parseColor("#F3EFF8"))
+            cockpit.cardHeroRange.strokeColor = Color.parseColor("#DDD2EC")
+        }
         styleSubtleOutlinedButton(binding.btnTopSos, theme)
         cockpit.tvProjectedRange.setTextColor(theme.accentColor)
         cockpit.tvDteSubtext.setTextColor(theme.accentColor)
@@ -306,7 +311,7 @@ object CockpitThemeApplier {
 
         cockpit.layoutSearchBar.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(context, 14).toFloat()
+            cornerRadius = dpToPx(context, 22).toFloat()
             setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else theme.cardColor)
             setStroke(dpToPx(context, 1), theme.cardBorderColor)
         }

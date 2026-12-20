@@ -283,6 +283,7 @@ class MaintenanceManager private constructor(private val context: Context) {
     }
 
     fun addDistance(km: Double) {
+        if (!km.isFinite() || km <= 0.0) return
         val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
         val newOdo = currentOdo + km
         prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()

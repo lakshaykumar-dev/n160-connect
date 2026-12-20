@@ -31,6 +31,7 @@ import com.pulsarnav.app.ble.BajajBleManager
 import com.pulsarnav.app.data.AppSettings
 import com.pulsarnav.app.debug.DebugCategory
 import com.pulsarnav.app.debug.DebugLogRepository
+import com.pulsarnav.app.location.ParkingManager
 import com.pulsarnav.app.model.Maneuver
 import com.pulsarnav.app.navigation.NavigationIntentLauncher
 import com.pulsarnav.app.parser.ParsedNavigationStep
@@ -843,12 +844,17 @@ object TftMapMathAndParser {
                 }
                 if (!duplicate) {
                     out.add(PlaceSuggestion(title, subtitle, lat, lng, distM, source = "search"))
-                    if (out.size >= maxResults) break
                 }
             }
         } catch (_: Exception) {
         }
-        return out
+        return if (originLat != null && originLng != null &&
+            NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+        ) {
+            out.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }.take(maxResults)
+        } else {
+            out.take(maxResults)
+        }
     }
 
     fun parseNominatimSearchResults(
@@ -887,12 +893,17 @@ object TftMapMathAndParser {
                 }
                 if (!duplicate) {
                     out.add(PlaceSuggestion(title, subtitle, lat, lng, distM, source = "search"))
-                    if (out.size >= maxResults) break
                 }
             }
         } catch (_: Exception) {
         }
-        return out
+        return if (originLat != null && originLng != null &&
+            NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+        ) {
+            out.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }.take(maxResults)
+        } else {
+            out.take(maxResults)
+        }
     }
 
     private fun extractLabelAroundUrl(fullText: String, url: String): String? {
@@ -1387,7 +1398,15 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         if (!hasFine && !hasCoarse) return
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         var best: Location? = null
-        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+        val providers = buildList {
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        for (p in providers) {
             try {
                 val loc = lm.getLastKnownLocation(p) ?: continue
                 if (best == null || loc.time > best.time) best = loc
@@ -1739,7 +1758,12 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             return@withContext localMatches.take(limit)
         }
 
-        val cacheKey = "${q.lowercase(Locale.ROOT)}|${originLat?.let { "%.2f".format(Locale.US, it) } ?: ""}|${originLng?.let { "%.2f".format(Locale.US, it) } ?: ""}"
+        val countryFallback = if (originLat == null || originLng == null) {
+            appSettings.selectedCountryCode.trim().lowercase(Locale.ROOT)
+        } else {
+            ""
+        }
+        val cacheKey = "${q.lowercase(Locale.ROOT)}|${originLat?.let { "%.2f".format(Locale.US, it) } ?: ""}|${originLng?.let { "%.2f".format(Locale.US, it) } ?: ""}|$countryFallback"
         val remoteMatches = placeSearchCache.get(cacheKey) ?: run {
             val fetched = queryRemotePlaces(q, originLat, originLng, limit)
             if (fetched.isNotEmpty()) {
@@ -1763,6 +1787,21 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         combined
     }
 
+    private fun buildSearchBoundingBox(
+        originLat: Double,
+        originLng: Double,
+        radiusKm: Double
+    ): DoubleArray {
+        val dLat = radiusKm / 111.32
+        val cosLat = cos(Math.toRadians(originLat)).coerceAtLeast(0.2)
+        val dLng = radiusKm / (111.32 * cosLat)
+        val minLat = (originLat - dLat).coerceIn(-89.9, 89.9)
+        val maxLat = (originLat + dLat).coerceIn(-89.9, 89.9)
+        val minLng = (originLng - dLng).coerceIn(-179.9, 179.9)
+        val maxLng = (originLng + dLng).coerceIn(-179.9, 179.9)
+        return doubleArrayOf(minLng, minLat, maxLng, maxLat)
+    }
+
     private fun queryRemotePlaces(
         query: String,
         originLat: Double?,
@@ -1770,23 +1809,78 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         limit: Int
     ): List<PlaceSuggestion> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val bias = if (originLat != null && originLng != null &&
+        val fetchLimit = (limit * 3).coerceIn(10, 20)
+        val hasOrigin = originLat != null && originLng != null &&
             NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
-        ) {
-            String.format(Locale.US, "&lat=%.5f&lon=%.5f", originLat, originLng)
+
+        val bias = if (hasOrigin) {
+            String.format(
+                Locale.US,
+                "&lat=%.5f&lon=%.5f&zoom=14&location_bias_scale=0.8",
+                originLat,
+                originLng
+            )
         } else {
             ""
         }
 
-        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$limit$bias"
-        CellularNetworkHttp.getText(context, photonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
-            val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit)
+        if (hasOrigin) {
+            val box = buildSearchBoundingBox(originLat!!, originLng!!, radiusKm = 75.0)
+            val photonBbox = String.format(
+                Locale.US,
+                "&bbox=%.4f,%.4f,%.4f,%.4f",
+                box[0], box[1], box[2], box[3]
+            )
+            val localPhotonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$fetchLimit$bias$photonBbox"
+            CellularNetworkHttp.getText(context, localPhotonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
+                val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit)
+                if (parsed.isNotEmpty()) return parsed
+            }
+
+            // Fallback: strictly bounded local Nominatim search within ~75 km before widening globally
+            val viewbox = String.format(
+                Locale.US,
+                "&viewbox=%.4f,%.4f,%.4f,%.4f",
+                box[0], box[3], box[2], box[1]
+            )
+            val localNominatimUrl =
+                "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=$fetchLimit$viewbox&bounded=1"
+            CellularNetworkHttp.getText(context, localNominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
+                val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit)
+                if (parsed.isNotEmpty()) return parsed
+            }
+
+            // No matches inside 75 km (e.g. searching a faraway city): strongly biased Photon, sorted nearest-first
+            val widePhotonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$fetchLimit$bias"
+            CellularNetworkHttp.getText(context, widePhotonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
+                val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit)
+                if (parsed.isNotEmpty()) return parsed
+            }
+
+            // Wide Nominatim fallback biased to user's viewbox
+            val wideNominatimUrl =
+                "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=$fetchLimit$viewbox&bounded=0"
+            CellularNetworkHttp.getText(context, wideNominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
+                val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit)
+                if (parsed.isNotEmpty()) return parsed
+            }
+            return emptyList()
+        }
+
+        // No GPS / last-known / parked pin available: bias Nominatim to the configured country code
+        val cc = appSettings.selectedCountryCode.trim().lowercase(Locale.ROOT)
+        val countryParam = if (cc.length == 2 && cc.all { it.isLetter() }) "&countrycodes=$cc" else ""
+
+        val nominatimCountryUrl =
+            "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=$fetchLimit$countryParam"
+        CellularNetworkHttp.getText(context, nominatimCountryUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
+            val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, null, null, limit)
             if (parsed.isNotEmpty()) return parsed
         }
 
-        val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=${limit.coerceAtMost(6)}"
-        CellularNetworkHttp.getText(context, nominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
-            val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit)
+        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$fetchLimit"
+        CellularNetworkHttp.getText(context, photonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
+            val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, null, null, limit)
             if (parsed.isNotEmpty()) return parsed
         }
         return emptyList()
@@ -1799,23 +1893,40 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         }
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) return null
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        var best: Location? = null
-        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
-            val cand = try {
-                lm.getLastKnownLocation(provider)
-            } catch (_: SecurityException) {
-                null
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            if (!NavigationIntentLauncher.hasValidCoordinates(cand.latitude, cand.longitude)) continue
-            if (best == null || cand.time > best.time) {
-                best = cand
+        if (fine || coarse) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm != null) {
+                var best: Location? = null
+                val providers = buildList {
+                    add(LocationManager.GPS_PROVIDER)
+                    add(LocationManager.NETWORK_PROVIDER)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        add(LocationManager.FUSED_PROVIDER)
+                    }
+                    add(LocationManager.PASSIVE_PROVIDER)
+                }
+                for (provider in providers) {
+                    val cand = try {
+                        lm.getLastKnownLocation(provider)
+                    } catch (_: SecurityException) {
+                        null
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    if (!NavigationIntentLauncher.hasValidCoordinates(cand.latitude, cand.longitude)) continue
+                    if (best == null || cand.time > best.time) {
+                        best = cand
+                    }
+                }
+                if (best != null) return best.latitude to best.longitude
             }
         }
-        return best?.let { it.latitude to it.longitude }
+        // Final fallback: last parked bike pin (helps indoors / cold start without live GPS)
+        val parked = ParkingManager.getInstance(context).lastParkedLocation.value
+        if (parked != null && NavigationIntentLauncher.hasValidCoordinates(parked.latitude, parked.longitude)) {
+            return parked.latitude to parked.longitude
+        }
+        return null
     }
 
     /**

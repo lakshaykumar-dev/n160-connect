@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object CellularNetworkHttp {
 
-    const val USER_AGENT = "PulsarNav-Android/1.2.4 (https://github.com/Az-har/pulsarnav)"
+    const val USER_AGENT = "PulsarNav-N160-Android/1.4.0 (https://github.com/lakshaykumar-dev/pulsarnav-n160)"
 
     @Volatile
     private var cachedCellularNetwork: Network? = null

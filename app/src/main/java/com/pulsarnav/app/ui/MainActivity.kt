@@ -85,6 +85,7 @@ import com.pulsarnav.app.data.ClusterHardwareType
 import com.pulsarnav.app.databinding.ActivityMainBinding
 import com.pulsarnav.app.debug.DebugLogRepository
 import com.pulsarnav.app.location.ParkingManager
+import com.pulsarnav.app.location.RideTrackerManager
 import com.pulsarnav.app.maintenance.FuelEconomyCalculator
 import com.pulsarnav.app.maintenance.FuelSegmentGauge
 import com.pulsarnav.app.maintenance.FuelLogManager
@@ -292,9 +293,32 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appSettings = AppSettings.getInstance(this)
+        // Enforce Light Theme (MILO Lavender) & Pulsar N160 profile
+        if (appSettings.isDarkMode) {
+            appSettings.isDarkMode = false
+        }
+        if (appSettings.appTheme == AppSettings.THEME_WINE_RED) {
+            appSettings.appTheme = AppSettings.THEME_AMOLED
+        }
+        appSettings.selectedModelId = "n160"
+        appSettings.clusterConsoleType = AppSettings.CLUSTER_CONSOLE_LCD
+        appSettings.isAutoWifiMirrorEnabled = false
+        appSettings.isSetupCompleted = true
+        // One-time default migration: 2025+ Pulsar N160 LCD (PULSAR1494) uses 0210 V2 (89B) for Caller ID & alerts
+        val n160Prefs = getSharedPreferences("pulsarnav_n160_migrations", MODE_PRIVATE)
+        if (!n160Prefs.getBoolean("lcd_v2_default_applied_v1", false)) {
+            appSettings.isLcdUseGeneralV2Enabled = true
+            n160Prefs.edit().putBoolean("lcd_v2_default_applied_v1", true).apply()
+        }
+        if (appSettings.bikeName.contains("NS200", ignoreCase = true) ||
+            appSettings.bikeName.contains("NS400", ignoreCase = true) ||
+            appSettings.bikeName.isBlank()
+        ) {
+            appSettings.bikeName = "Pulsar N160"
+            appSettings.bikeModelSpec = "164.82cc DTS-i Oil-Cooled (16.0 PS / 14.65 Nm)"
+        }
         androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-            if (appSettings.isDarkMode) androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
-            else androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
         )
         super.onCreate(savedInstanceState)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -349,6 +373,7 @@ class MainActivity : AppCompatActivity() {
         setupSupportAndAccountDialogs()
         setupFeatureToggles()
         setupThemeSelector()
+        observeN160LiveCompanion()
         setupQuickNav()
 
         // Apply saved theme
@@ -379,7 +404,7 @@ class MainActivity : AppCompatActivity() {
         // Show introduction / vehicle setup on first launch if not configured yet
         updateQuickNavButtons()
         updateFuelPriceUi()
-        binding.tabAccount.tvAppVersionTitle.text = "PulsarNav Companion v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
+        binding.tabAccount.tvAppVersionTitle.text = "PulsarNav N160 v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
         setupAppUpdateChecker()
 
         binding.root.post {
@@ -567,6 +592,7 @@ class MainActivity : AppCompatActivity() {
         updateFuelPriceUi()
         updateBikeIssuesSummary()
         updateNavAppSelectionUi()
+        telemetryManager.ensureSignalListenerRegistered()
 
         // Auto-connect when returning to the app if Bluetooth is active and not connected
         if (bleManager.connectionState.value is BleConnectionState.Disconnected) {
@@ -610,7 +636,14 @@ class MainActivity : AppCompatActivity() {
                 launchNavigationTo(if (addr.isNotBlank() && !addr.equals("Work", ignoreCase = true)) addr else "Work")
             }
             "com.pulsarnav.action.FIND_BIKE" -> {
-                openParkedBikeLocation()
+                N160CompanionSheets.showFindMyN160Sheet(
+                    context = this,
+                    onPinNow = {
+                        parkingManager.onBikeDisconnected()
+                        showFeedback("Updated N160 parking pin")
+                    },
+                    onFeedback = { showFeedback(it, isAlert = true) }
+                )
             }
             "com.pulsarnav.action.LOG_REFUEL" -> {
                 showRefuelBottomSheet()
@@ -755,6 +788,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupBottomNavigation() {
+        if (binding.tabTrips.childCount == 0) {
+            binding.tabTrips.addView(
+                RideLogPanelBuilder.build(
+                    activity = this,
+                    showBackButton = false
+                )
+            )
+        }
         binding.bottomNav.setOnItemSelectedListener { item ->
             if (isRestoringTabSelection) return@setOnItemSelectedListener true
             provideHapticFeedback()
@@ -765,7 +806,7 @@ class MainActivity : AppCompatActivity() {
             }
             when (item.itemId) {
                 R.id.nav_home -> switchTab(binding.tabCockpit.root)
-                R.id.nav_fuel -> switchTab(binding.tabFuel.root)
+                R.id.nav_fuel -> switchTab(binding.tabTrips)
                 R.id.nav_support -> switchTab(binding.tabSupport.root)
                 R.id.nav_account -> switchTab(binding.tabAccount.root)
                 else -> false
@@ -775,13 +816,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreActiveTab(tabId: Int, preservedAccountScrollY: Int = 0) {
         val targetView = when (tabId) {
-            R.id.nav_fuel -> binding.tabFuel.root
+            R.id.nav_fuel -> binding.tabTrips
             R.id.nav_support -> binding.tabSupport.root
             R.id.nav_account -> binding.tabAccount.root
             else -> binding.tabCockpit.root
         }
         val normalizedId = when (targetView) {
-            binding.tabFuel.root -> R.id.nav_fuel
+            binding.tabTrips -> R.id.nav_fuel
             binding.tabSupport.root -> R.id.nav_support
             binding.tabAccount.root -> R.id.nav_account
             else -> R.id.nav_home
@@ -806,15 +847,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun switchTab(targetView: View, resetAccountScrollToTop: Boolean = true): Boolean {
         val visibleCount = (if (binding.tabCockpit.root.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.tabFuel.root.visibility == View.VISIBLE) 1 else 0) +
+            (if (binding.tabTrips.visibility == View.VISIBLE) 1 else 0) +
             (if (binding.tabSupport.root.visibility == View.VISIBLE) 1 else 0) +
             (if (binding.tabAccount.root.visibility == View.VISIBLE) 1 else 0)
         val alreadyVisible = targetView.visibility == View.VISIBLE && visibleCount == 1
         if (!alreadyVisible) {
             binding.tabCockpit.root.visibility = if (targetView === binding.tabCockpit.root) View.VISIBLE else View.GONE
-            binding.tabFuel.root.visibility = if (targetView === binding.tabFuel.root) View.VISIBLE else View.GONE
+            binding.tabFuel.root.visibility = View.GONE
+            binding.tabTrips.visibility = if (targetView === binding.tabTrips) View.VISIBLE else View.GONE
             binding.tabSupport.root.visibility = if (targetView === binding.tabSupport.root) View.VISIBLE else View.GONE
             binding.tabAccount.root.visibility = if (targetView === binding.tabAccount.root) View.VISIBLE else View.GONE
+        }
+        if (targetView === binding.tabTrips) {
+            RideTrackerManager.getInstance(this).resolveMissingLocationsAsync()
         }
 
         val isAccount = targetView === binding.tabAccount.root
@@ -958,9 +1003,12 @@ class MainActivity : AppCompatActivity() {
         val showTft = shouldShowTftUi()
         val tftVis = if (showTft) View.VISIBLE else View.GONE
         binding.tabCockpit.cardTftWifiMirror.visibility = tftVis
+        binding.tabAccount.cardHudMirror.visibility = tftVis
         binding.tabAccount.labsTftDebug.cardTftScreenDebugger.visibility = tftVis
         binding.tabAccount.labsTftDebug.btnLogFilterWifi.visibility = tftVis
         binding.tabAccount.btnSyncPhonebookCalls.visibility = tftVis
+        // Pulsar N160 is pre-configured by default — hide model/cluster picker button
+        binding.tabAccount.btnSetupBikeModel.visibility = View.GONE
         val lcdVis = if (showTft) View.GONE else View.VISIBLE
         binding.tabAccount.dividerLcdGeneralV2.visibility = lcdVis
         binding.tabAccount.rowLcdGeneralV2.visibility = lcdVis
@@ -1085,6 +1133,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_recalibrate_cluster, null)
         dialog.setContentView(sheetView)
+        N160CompanionSheets.applyImeSafeSheet(dialog, sheetView)
 
         val model = appSettings.getActiveBikeProfile()
         val tankMax = model.tankCapacityLiters.toFloat().coerceAtLeast(1.0f)
@@ -1637,6 +1686,30 @@ class MainActivity : AppCompatActivity() {
             provideHapticFeedback()
             showEditBikeInfoDialog()
         }
+
+        // Live Ride Companion Card actions (switch straight to Trips tab + Find My N160 Compass)
+        binding.tabCockpit.btnOpenRideLog.setOnClickListener {
+            provideHapticFeedback()
+            binding.bottomNav.selectedItemId = R.id.nav_fuel
+        }
+        binding.tabCockpit.btnFindMyN160.setOnClickListener {
+            provideHapticFeedback()
+            N160CompanionSheets.showFindMyN160Sheet(
+                context = this,
+                onPinNow = {
+                    parkingManager.onBikeDisconnected()
+                    showFeedback("Updated N160 parking pin")
+                },
+                onFeedback = { showFeedback(it, isAlert = true) }
+            )
+        }
+        binding.tabCockpit.btnShareLiveLocation.setOnClickListener {
+            provideHapticFeedback()
+            N160CompanionSheets.showLiveLocationShareSheet(
+                context = this,
+                onFeedback = { showFeedback(it, isAlert = false) }
+            )
+        }
         binding.tabAccount.btnEditBikeInfo.setOnClickListener {
             provideHapticFeedback()
             showEditBikeInfoDialog()
@@ -1748,7 +1821,7 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(tvNameLabel)
 
-        val etName = createThemedEditText(hintText = "e.g. Pulsar NS200", initialText = appSettings.bikeName)
+        val etName = createThemedEditText(hintText = "e.g. Pulsar N160", initialText = appSettings.bikeName)
         layout.addView(etName)
 
         // Registration Number (Plate)
@@ -1772,7 +1845,7 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(tvSpecLabel)
 
-        val etSpec = createThemedEditText(hintText = "e.g. BS6 DTS-i 4V Liquid-Cooled", initialText = appSettings.bikeModelSpec)
+        val etSpec = createThemedEditText(hintText = "e.g. 164.82cc DTS-i Oil-Cooled", initialText = appSettings.bikeModelSpec)
         layout.addView(etSpec)
 
         val scrollView: View = ScrollView(this).apply { addView(layout) }
@@ -2468,7 +2541,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage("All Turn-by-Turn GATT packets and Bluetooth logs are stored locally. Would you like to share a diagnostic log or report an issue on GitHub?")
             .setPositiveButton("Report on GitHub") { _, _ ->
                 provideHapticFeedback()
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/pulsarnav/issues")))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/lakshaykumar-dev/pulsarnav-n160/issues")))
             }
             .setNegativeButton("Close", null)
             .show()
@@ -2539,6 +2612,45 @@ class MainActivity : AppCompatActivity() {
             binding.tabAccount.switchLcdGeneralV2.toggle()
         }
 
+        // N160 Meter Extras: Welcome Name, Low Battery & Service/Chain Lube Alerts
+        binding.tabAccount.switchWelcomeRider.isChecked = appSettings.isWelcomeRiderEnabled
+        binding.tabAccount.switchWelcomeRider.setOnCheckedChangeListener { _, isChecked ->
+            appSettings.isWelcomeRiderEnabled = isChecked
+        }
+        binding.tabAccount.rowWelcomeRider.setOnClickListener {
+            provideHapticFeedback()
+            binding.tabAccount.switchWelcomeRider.toggle()
+        }
+
+        binding.tabAccount.switchLowBatteryAlert.isChecked = appSettings.isLowBatteryAlertEnabled
+        binding.tabAccount.switchLowBatteryAlert.setOnCheckedChangeListener { _, isChecked ->
+            appSettings.isLowBatteryAlertEnabled = isChecked
+        }
+        binding.tabAccount.rowLowBatteryAlert.setOnClickListener {
+            provideHapticFeedback()
+            binding.tabAccount.switchLowBatteryAlert.toggle()
+        }
+
+        binding.tabAccount.switchServiceMeterAlert.isChecked = appSettings.isServiceMeterAlertEnabled
+        binding.tabAccount.switchServiceMeterAlert.setOnCheckedChangeListener { _, isChecked ->
+            appSettings.isServiceMeterAlertEnabled = isChecked
+        }
+        binding.tabAccount.rowServiceMeterAlert.setOnClickListener {
+            provideHapticFeedback()
+            binding.tabAccount.switchServiceMeterAlert.toggle()
+        }
+
+        binding.tabAccount.btnTestMeterGreeting.setOnClickListener {
+            provideHapticFeedback()
+            if (bleManager.isLinkReady) {
+                val text = appSettings.getWelcomeMeterText()
+                bleManager.sendCustomMeterMessage(text)
+                showFeedback("Sent \"$text\" to N160 meter")
+            } else {
+                showFeedback("Connect to your N160 cluster first to test", isAlert = true)
+            }
+        }
+
         // Headunit Cluster Skip Switch
         binding.tabAccount.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
         binding.tabAccount.switchSkipHeadunitNav.setOnCheckedChangeListener { _, isChecked ->
@@ -2585,6 +2697,28 @@ class MainActivity : AppCompatActivity() {
         val g = if (::appSettings.isInitialized) appSettings.customAccentGreen else 27
         val b = if (::appSettings.isInitialized) appSettings.customAccentBlue else 50
         return CockpitThemePalette.getThemeDefinition(themeKey, isLight, r, g, b)
+    }
+
+    private fun observeN160LiveCompanion() {
+        val rideTracker = com.pulsarnav.app.location.RideTrackerManager.getInstance(this)
+        lifecycleScope.launch {
+            telemetryManager.telemetryState.collect { tel ->
+                val chargeTag = if (tel.isCharging) " ⚡" else ""
+                binding.tabCockpit.tvCompanionBattery.text = "${tel.batteryPercent}%$chargeTag"
+                binding.tabCockpit.tvCompanionSignal.text = "${tel.signalBars}/4 bars"
+            }
+        }
+        lifecycleScope.launch {
+            rideTracker.liveState.collect { ride ->
+                binding.tabCockpit.tvCompanionSpeed.text = "${ride.currentSpeedKmh} km/h"
+                binding.tabCockpit.tvCompanionRideTime.text = com.pulsarnav.app.location.formatRideDuration(ride.durationSec)
+                binding.tabCockpit.tvLiveRideBadge.text = if (ride.isRiding) {
+                    "RIDING · %.1f km".format(ride.distanceKm)
+                } else {
+                    "READY"
+                }
+            }
+        }
     }
 
     private fun setupThemeSelector() {
@@ -3581,6 +3715,7 @@ class MainActivity : AppCompatActivity() {
         val sheet = BottomSheetDialog(this, R.style.ObsidianBottomSheetDialog)
         val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_set_destination, null)
         sheet.setContentView(sheetView)
+        N160CompanionSheets.applyImeSafeSheet(sheet, sheetView)
 
         val ivIcon = sheetView.findViewById<ImageView>(R.id.ivSheetIcon)
         val tvTitle = sheetView.findViewById<TextView>(R.id.tvSheetTitle)
@@ -3738,6 +3873,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_log_refuel, null)
         dialog.setContentView(sheetView)
+        N160CompanionSheets.applyImeSafeSheet(dialog, sheetView)
 
         val currentOdo = maintenanceManager.status.value.totalOdometerKm
         val currSymbol = appSettings.currentCurrencySymbol
@@ -4454,6 +4590,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (bleManager.isAutoConnectEnabled) {
+            BikeBleForegroundService.start(this)
+        }
         bleManager.startAutoConnect(force = !silent)
     }
 

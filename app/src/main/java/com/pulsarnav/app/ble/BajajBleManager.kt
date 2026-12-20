@@ -115,12 +115,14 @@ class BajajBleManager private constructor(private val context: Context) {
         // Timeout-based auto-connect & Android 7+ scan throttle protection constants
         private const val AUTO_CONNECT_SCAN_DURATION_MS = 10000L  // 10s active scanning
         private const val AUTO_CONNECT_RETRY_INTERVAL_MS = 15000L // 15s pause between scans
-        private const val DISCONNECT_RECONNECT_DELAY_MS = 4000L   // 4s backoff before scanning on bike disconnect
+        private const val DISCONNECT_RECONNECT_DELAY_MS = 4000L   // Base backoff before scanning on bike disconnect
+        private const val MAX_RECONNECT_BACKOFF_MS = 15000L       // Cap exponential reconnect backoff
+        private const val CONNECT_TIMEOUT_MS = 20000L             // Watchdog to escape hung GATT Connecting states
         private const val ACL_DISCONNECT_GRACE_MS = 15000L        // Grace window before finalizing trip/parking on ACL drop
         private const val SCAN_THROTTLE_WINDOW_MS = 30000L
         private const val MAX_SCANS_PER_WINDOW = 4
 
-        private val BIKE_NAME_PATTERNS = listOf("pulsar", "rouser", "dominar", "ns400", "ns200", "ns160", "n250", "f250", "otc", "bajaj")
+        private val BIKE_NAME_PATTERNS = listOf("pulsar", "n160", "rouser", "dominar", "ns400", "ns200", "ns160", "n250", "f250", "otc", "bajaj")
 
         @Volatile
         private var INSTANCE: BajajBleManager? = null
@@ -146,6 +148,12 @@ class BajajBleManager private constructor(private val context: Context) {
 
     private var isAutoConnectLoopRunning = false
     private var isScanningInternal = false
+    private var isPassiveAutoConnectPending = false
+    private var welcomeAlertSentForSession = false
+    private var serviceAlertSentForSession = false
+    private var consecutiveConnectFailures = 0
+    private var consecutiveMacFilteredMisses = 0
+    private var lastScanWasMacFiltered = false
     private val scanStartTimestamps = ArrayDeque<Long>()
 
     private fun resolveSavedBikeAddress(): String? {
@@ -167,6 +175,11 @@ class BajajBleManager private constructor(private val context: Context) {
 
     private val scanTimeoutRunnable = Runnable {
         stopScanInternal()
+        if (lastScanWasMacFiltered) {
+            consecutiveMacFilteredMisses++
+        } else {
+            consecutiveMacFilteredMisses = 0
+        }
         if (_connectionState.value is BleConnectionState.Scanning) {
             _connectionState.value = BleConnectionState.Disconnected
         }
@@ -175,9 +188,51 @@ class BajajBleManager private constructor(private val context: Context) {
         }
     }
 
+    private val connectTimeoutRunnable = Runnable {
+        if (_connectionState.value is BleConnectionState.Connecting && !isLinkReady && !userRequestedDisconnect) {
+            Log.w(TAG, "BLE connect watchdog expired (${CONNECT_TIMEOUT_MS}ms); resetting GATT and retrying")
+            DebugLogRepository.error("BLE_WATCHDOG", "Connect handshake timed out after ${CONNECT_TIMEOUT_MS}ms")
+            abortHandshakeAndReconnect("Connect timeout (${CONNECT_TIMEOUT_MS}ms)")
+        }
+    }
+
+    private val n160WelcomeRunnable = Runnable {
+        val settings = com.pulsarnav.app.data.AppSettings.getInstance(context)
+        if (isLinkReady && settings.isWelcomeRiderEnabled && !welcomeAlertSentForSession &&
+            currentCallState == CallState.NO_CALL && !isNavigationActive
+        ) {
+            welcomeAlertSentForSession = true
+            val text = settings.getWelcomeMeterText()
+            Log.i(TAG, "Sending N160 meter welcome greeting: \"$text\"")
+            sendCustomMeterMessage(text)
+        }
+    }
+
+    private val n160ServiceReminderRunnable = Runnable {
+        val settings = com.pulsarnav.app.data.AppSettings.getInstance(context)
+        if (isLinkReady && settings.isServiceMeterAlertEnabled && !serviceAlertSentForSession &&
+            currentCallState == CallState.NO_CALL && !isNavigationActive
+        ) {
+            val status = try {
+                com.pulsarnav.app.maintenance.MaintenanceManager.getInstance(context).status.value
+            } catch (_: Exception) {
+                null
+            } ?: return@Runnable
+            val reminder = when {
+                status.isServiceOverdue -> "Service Overdue"
+                status.isServiceDue -> "Service Due Soon"
+                status.isChainLubeDue -> "Chain Lube Due"
+                else -> null
+            } ?: return@Runnable
+            serviceAlertSentForSession = true
+            Log.i(TAG, "Sending N160 maintenance alert to meter: \"$reminder\"")
+            sendCustomMeterMessage(reminder)
+        }
+    }
+
     private val nextAutoConnectRunnable = Runnable {
         if (isAutoConnectLoopRunning && !userRequestedDisconnect && bluetoothAdapter?.isEnabled == true) {
-            if (_connectionState.value is BleConnectionState.Disconnected) {
+            if (_connectionState.value is BleConnectionState.Disconnected && !isPassiveAutoConnectPending) {
                 executeScanAttempt()
             }
         }
@@ -364,6 +419,7 @@ class BajajBleManager private constructor(private val context: Context) {
     private var currentCallState = CallState.NO_CALL
     private var currentCallerName: String? = null
     private var currentMissedCount = 0
+    private var currentAlertCount = 0
 
     // Control button edge tracking (Pulsar LCD & NS400Z TFT switchgear)
     private var lastControlBytes: ByteArray? = null
@@ -472,6 +528,11 @@ class BajajBleManager private constructor(private val context: Context) {
             if (com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled ||
                 currentCallState != CallState.NO_CALL
             ) {
+                try {
+                    val snap = com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(context).currentSnapshot()
+                    currentBattery = snap.batteryPercent
+                    currentSignal = snap.signalBars
+                } catch (_: Exception) {}
                 dispatchGeneralPacketOnBle()
             }
             if (isTftCluster()) {
@@ -708,14 +769,26 @@ class BajajBleManager private constructor(private val context: Context) {
 
         val savedAddress = resolveSavedBikeAddress()
 
-        // Only filter by saved MAC during background auto-connect. Never pass OTC_SERVICE_UUID as a
-        // hardware ScanFilter because NS400Z TFT clusters (e.g. PULSAR1854) advertise only Flags +
-        // Local Name and expose 0010676e-... solely in their GATT database after connecting.
-        val filters = mutableListOf<ScanFilter>()
+        // Preferred path for known bike (engine OFF -> ON, pocket/locked screen, zero scan throttling):
+        // hold a hardware-level passive connectGatt(autoConnect = true) directly on the saved MAC.
         if (!isManualScan && !savedAddress.isNullOrBlank()) {
+            if (tryStartPassiveAutoConnect(savedAddress)) {
+                return
+            }
+        }
+
+        // Fallback active BLE scan (first-time pairing or if passive connectGatt is unavailable)
+        // every 3rd attempt so a reset/replaced cluster with a new MAC still auto-connects.
+        val filters = mutableListOf<ScanFilter>()
+        val useMacFilter = !isManualScan && !savedAddress.isNullOrBlank() && consecutiveMacFilteredMisses < 2
+        if (useMacFilter) {
             try {
                 filters.add(ScanFilter.Builder().setDeviceAddress(savedAddress).build())
             } catch (_: Exception) {}
+        }
+        lastScanWasMacFiltered = filters.isNotEmpty()
+        if (!lastScanWasMacFiltered && !isManualScan && !savedAddress.isNullOrBlank()) {
+            Log.i(TAG, "Relaxing MAC-only filter after $consecutiveMacFilteredMisses misses to discover renamed/rotated N160 cluster")
         }
 
         try {
@@ -746,6 +819,41 @@ class BajajBleManager private constructor(private val context: Context) {
         bleHandler.postDelayed(scanTimeoutRunnable, AUTO_CONNECT_SCAN_DURATION_MS)
     }
 
+    private fun tryStartPassiveAutoConnect(address: String): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!adapter.isEnabled || userRequestedDisconnect || !isAutoConnectEnabled) return false
+        if (isPassiveAutoConnectPending && bluetoothGatt != null) {
+            return true
+        }
+        return try {
+            val device = adapter.getRemoteDevice(address)
+            val savedName = sanitizeBleName(prefs.getString(PREF_LAST_BIKE_NAME, null)).ifEmpty { "Pulsar N160" }
+            stopScanInternal()
+            bleHandler.removeCallbacks(nextAutoConnectRunnable)
+            bleHandler.removeCallbacks(connectTimeoutRunnable)
+            closeGatt(callDisconnect = false)
+
+            connectedDeviceName = savedName
+            connectedDeviceAddress = address
+            isPassiveAutoConnectPending = true
+            val gatt = device.connectGatt(context, true, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (gatt != null) {
+                bluetoothGatt = gatt
+                _connectionState.value = BleConnectionState.Disconnected
+                Log.i(TAG, "Hardware passive autoConnect=true armed for $savedName ($address) — will reconnect instantly when ignition turns ON")
+                DebugLogRepository.bleEvent("Passive auto-connect armed for $savedName ($address)")
+                true
+            } else {
+                isPassiveAutoConnectPending = false
+                false
+            }
+        } catch (e: Exception) {
+            isPassiveAutoConnectPending = false
+            Log.w(TAG, "Passive autoConnect unavailable for $address: ${e.message}")
+            false
+        }
+    }
+
     private fun stopScanInternal() {
         bleHandler.removeCallbacks(scanTimeoutRunnable)
         if (isScanningInternal) {
@@ -753,6 +861,26 @@ class BajajBleManager private constructor(private val context: Context) {
                 bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
             } catch (_: Exception) {}
             isScanningInternal = false
+        }
+    }
+
+    private fun nextReconnectBackoffMs(): Long {
+        val factor = when (consecutiveConnectFailures) {
+            0, 1 -> 1.0
+            2 -> 1.5
+            3 -> 2.25
+            else -> 3.75
+        }
+        return (DISCONNECT_RECONNECT_DELAY_MS * factor).toLong().coerceAtMost(MAX_RECONNECT_BACKOFF_MS)
+    }
+
+    private fun refreshDeviceCache(gatt: BluetoothGatt) {
+        try {
+            val refresh = gatt.javaClass.getMethod("refresh")
+            val ok = refresh.invoke(gatt) as? Boolean ?: false
+            Log.d(TAG, "BluetoothGatt.refresh() invoked -> $ok")
+        } catch (e: Exception) {
+            Log.d(TAG, "BluetoothGatt.refresh() unavailable: ${e.message}")
         }
     }
 
@@ -765,8 +893,12 @@ class BajajBleManager private constructor(private val context: Context) {
         userRequestedDisconnect = false
         isManualScan = true
         isAutoConnectLoopRunning = true
+        isPassiveAutoConnectPending = false
         bleHandler.removeCallbacks(nextAutoConnectRunnable)
         stopScanInternal()
+        if (!isLinkReady) {
+            closeGatt(callDisconnect = false)
+        }
         executeScanAttempt()
     }
 
@@ -804,6 +936,8 @@ class BajajBleManager private constructor(private val context: Context) {
         closeGatt(callDisconnect = true)
         connectedDeviceName = deviceName
         connectedDeviceAddress = device.address
+        bleHandler.removeCallbacks(connectTimeoutRunnable)
+        bleHandler.postDelayed(connectTimeoutRunnable, CONNECT_TIMEOUT_MS)
         if (!hadActiveGatt) {
             bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         } else {
@@ -825,6 +959,7 @@ class BajajBleManager private constructor(private val context: Context) {
         isAutoConnectLoopRunning = false
         bleHandler.removeCallbacks(nextAutoConnectRunnable)
         bleHandler.removeCallbacks(scanTimeoutRunnable)
+        bleHandler.removeCallbacks(connectTimeoutRunnable)
         bleHandler.removeCallbacks(pendingDisconnectRunnable)
         stopScanInternal()
 
@@ -864,10 +999,19 @@ class BajajBleManager private constructor(private val context: Context) {
         } catch (_: Exception) {}
         if (!hasStartedRideSession) return
         hasStartedRideSession = false
+        try {
+            com.pulsarnav.app.location.RideTrackerManager.getInstance(context).stopAndSaveRide()
+        } catch (_: Exception) {}
+        try {
+            com.pulsarnav.app.location.ParkingManager.getInstance(context).onBikeDisconnected()
+        } catch (_: Exception) {}
     }
 
     fun onSystemAclConnected() = runOnBle {
         bleHandler.removeCallbacks(pendingAclDisconnectRunnable)
+        if (!isLinkReady && !userRequestedDisconnect && isAutoConnectEnabled) {
+            startAutoConnect(force = true)
+        }
     }
 
     fun onSystemAclDisconnected() = runOnBle {
@@ -891,13 +1035,16 @@ class BajajBleManager private constructor(private val context: Context) {
         Log.e(TAG, "Aborting cluster handshake ($reason)")
         DebugLogRepository.error("BLE_HANDSHAKE", "Handshake aborted: $reason", "allowReconnect=$allowReconnect")
         bleHandler.removeCallbacks(pendingDisconnectRunnable)
+        bleHandler.removeCallbacks(connectTimeoutRunnable)
         isDisconnecting = false
+        consecutiveConnectFailures++
         endRideSessionIfActive()
+        bluetoothGatt?.let { refreshDeviceCache(it) }
         closeGatt(callDisconnect = true)
         _connectionState.value = BleConnectionState.Disconnected
         if (allowReconnect && !userRequestedDisconnect && isAutoConnectEnabled) {
             isAutoConnectLoopRunning = true
-            scheduleNextAutoConnect(DISCONNECT_RECONNECT_DELAY_MS)
+            scheduleNextAutoConnect(nextReconnectBackoffMs())
         }
     }
 
@@ -933,6 +1080,12 @@ class BajajBleManager private constructor(private val context: Context) {
     }
 
     private fun switchToModernTftProtocol(gatt: BluetoothGatt, reason: String) {
+        if (com.pulsarnav.app.data.AppSettings.getInstance(context).clusterConsoleType ==
+            com.pulsarnav.app.data.AppSettings.CLUSTER_CONSOLE_LCD
+        ) {
+            Log.i(TAG, "Ignoring TFT protocol upgrade ($reason): locked to Segmented LCD (Pulsar N160)")
+            return
+        }
         if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN && isWaitingForBondCompletion) return
         Log.i(TAG, "Upgrading BLE protocol: OLD_LCD_LEGACY -> NEW_TFT_MODERN ($reason)")
         DebugLogRepository.bleEvent("BLE protocol switch -> NEW_TFT_MODERN ($reason)")
@@ -1027,6 +1180,8 @@ class BajajBleManager private constructor(private val context: Context) {
         bleHandler.removeCallbacks(writeTimeoutWatchdog)
         bleHandler.removeCallbacks(delayedMediaSyncRunnable)
         bleHandler.removeCallbacks(initialTftSyncRunnable)
+        bleHandler.removeCallbacks(n160WelcomeRunnable)
+        bleHandler.removeCallbacks(n160ServiceReminderRunnable)
         pendingConnectRunnable?.let { bleHandler.removeCallbacks(it) }
         pendingConnectRunnable = null
         pendingRetryRunnables.forEach { bleHandler.removeCallbacks(it) }
@@ -1034,6 +1189,9 @@ class BajajBleManager private constructor(private val context: Context) {
 
         isLinkReady = false
         isDisconnecting = false
+        isPassiveAutoConnectPending = false
+        welcomeAlertSentForSession = false
+        serviceAlertSentForSession = false
         hasStartedRideSession = false
         isWriting = false
         ctlReadPending = false
@@ -1124,6 +1282,12 @@ class BajajBleManager private constructor(private val context: Context) {
                 }
 
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    isPassiveAutoConnectPending = false
+                    consecutiveConnectFailures = 0
+                    consecutiveMacFilteredMisses = 0
+                    bleHandler.removeCallbacks(connectTimeoutRunnable)
+                    // Arm connect handshake watchdog only once ACL actually connects
+                    bleHandler.postDelayed(connectTimeoutRunnable, CONNECT_TIMEOUT_MS)
                     Log.i(TAG, "Connected to $name (${device.address}), starting BLE handshake...")
                     DebugLogRepository.bleEvent("GATT connected to $name (${device.address})")
                     connectedDeviceName = name
@@ -1160,10 +1324,16 @@ class BajajBleManager private constructor(private val context: Context) {
                     bleHandler.removeCallbacks(bondTimeoutRunnable)
                     bleHandler.postDelayed(discoverServicesRunnable, 350)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                    bleHandler.removeCallbacks(connectTimeoutRunnable)
                     Log.w(TAG, "Disconnected / connect failure on $name (status=$status, newState=$newState)")
                     if (status != BluetoothGatt.GATT_SUCCESS) {
+                        consecutiveConnectFailures++
                         DebugLogRepository.error("BLE_GATT", "Disconnect/error on $name (status=$status, newState=$newState)")
+                        if (status == 133 || status == 8 || status == 62 || status == 257) {
+                            refreshDeviceCache(gatt)
+                        }
                     } else {
+                        consecutiveConnectFailures = 0
                         DebugLogRepository.bleEvent("GATT disconnected from $name")
                     }
                     endRideSessionIfActive()
@@ -1172,9 +1342,10 @@ class BajajBleManager private constructor(private val context: Context) {
 
                     // Auto-reconnect if not manual disconnect
                     if (!userRequestedDisconnect && isAutoConnectEnabled) {
-                        Log.i(TAG, "Bike disconnected; initiating timeout-based auto-reconnect cycle in ${DISCONNECT_RECONNECT_DELAY_MS}ms")
+                        val backoffMs = nextReconnectBackoffMs()
+                        Log.i(TAG, "Bike disconnected; initiating auto-reconnect cycle in ${backoffMs}ms (attempt=$consecutiveConnectFailures)")
                         isAutoConnectLoopRunning = true
-                        scheduleNextAutoConnect(DISCONNECT_RECONNECT_DELAY_MS)
+                        scheduleNextAutoConnect(backoffMs)
                     }
                 }
             }
@@ -1433,6 +1604,9 @@ class BajajBleManager private constructor(private val context: Context) {
         _connectionState.value = BleConnectionState.Connected(connectedDeviceName, address)
         if (!hasStartedRideSession) {
             hasStartedRideSession = true
+            try {
+                com.pulsarnav.app.location.RideTrackerManager.getInstance(context).startRide()
+            } catch (_: Exception) {}
         }
         Log.i(TAG, "Pulsar Cluster Link READY ($reason)")
         DebugLogRepository.bleEvent(
@@ -1484,6 +1658,23 @@ class BajajBleManager private constructor(private val context: Context) {
             currentVolume = MediaControlManager.getInstance(context).getMediaVolumeTenths()
         }
 
+        // Sync real live battery %, cellular signal bars, and any active call before first 0210 packet
+        try {
+            val tel = com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(context)
+            tel.initialize()
+            val snap = tel.currentSnapshot()
+            currentBattery = snap.batteryPercent
+            currentSignal = snap.signalBars
+        } catch (_: Exception) {}
+        try {
+            val activeCall = CallManager.getInstance(context).callInfo.value
+            if (activeCall.state != CallState.NO_CALL) {
+                currentCallState = activeCall.state
+                currentCallerName = activeCall.callerName
+                currentMissedCount = activeCall.missedCallCount
+            }
+        } catch (_: Exception) {}
+
         // Send initial general status packet immediately
         dispatchGeneralPacketOnBle()
 
@@ -1500,6 +1691,12 @@ class BajajBleManager private constructor(private val context: Context) {
         // Start 700ms control characteristic reading (as reliable fallback alongside notifications)
         bleHandler.removeCallbacks(ctlPollRunnable)
         bleHandler.postDelayed(ctlPollRunnable, CTL_POLL_MS)
+
+        // Schedule optional N160 meter welcome greeting & maintenance reminder (non-blocking)
+        bleHandler.removeCallbacks(n160WelcomeRunnable)
+        bleHandler.removeCallbacks(n160ServiceReminderRunnable)
+        bleHandler.postDelayed(n160WelcomeRunnable, 1500L)
+        bleHandler.postDelayed(n160ServiceReminderRunnable, 9000L)
     }
 
     // =========================================================================
@@ -1967,8 +2164,11 @@ class BajajBleManager private constructor(private val context: Context) {
         BleProtocolSafety.normalizeBleName(raw)
 
     private fun isTftCluster(deviceName: String = connectedDeviceName): Boolean {
-        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) return true
         val appSettings = com.pulsarnav.app.data.AppSettings.getInstance(context)
+        if (appSettings.clusterConsoleType == com.pulsarnav.app.data.AppSettings.CLUSTER_CONSOLE_LCD) {
+            return false
+        }
+        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) return true
         return BleProtocolSafety.isTftCluster(
             deviceName = deviceName,
             selectedModelId = appSettings.selectedModelId,
@@ -2036,6 +2236,7 @@ class BajajBleManager private constructor(private val context: Context) {
                 skipToPrevAck = skipToPrevAckCount,
                 stopSongAck = stopSongAckCount,
                 launchMediaPlayerAck = launchMediaPlayerAckCount,
+                smsCount = currentAlertCount,
                 alertsGetAck = alertGetAckCount,
                 selectPlaylistSongAck = selectPlaylistSongAckCount
             )
@@ -2073,6 +2274,43 @@ class BajajBleManager private constructor(private val context: Context) {
         enqueueWrite(target, pkt, priority = force)
     }
 
+    /**
+     * Sends a brief custom text alert (up to 32 ASCII chars) to the N160 segmented LCD via 0410.
+     */
+    fun sendCustomMeterMessage(message: String) {
+        val clean = message.trim().take(32)
+        if (clean.isEmpty()) return
+        sendWhatsAppAlert(clean, AlertType.SMS)
+    }
+
+    /**
+     * Flashes a quick right-turn arrow on the N160 meter for 4 seconds to verify the BLE TBT link.
+     */
+    fun sendQuickTestArrow() = runOnBle {
+        if (!isLinkReady) return@runOnBle
+        val pkt = OtcPacketBuilder.buildTbtFrame(
+            type = 1,
+            maneuverIcon = 73, // Right turn opcode
+            isAm = false,
+            stepMeters = 120,
+            totalMeters = 120,
+            etaHour = 12,
+            etaMinute = 5,
+            streetText = "Test Turn OK",
+            isTft = false
+        )
+        tbtCharacteristic?.let { target ->
+            enqueueWrite(target, pkt, priority = true)
+        }
+        bleHandler.postDelayed({
+            if (isLinkReady && !isNavigationActive) {
+                tbtCharacteristic?.let { target ->
+                    enqueueWrite(target, OtcPacketBuilder.buildTbtStopFrame(takeMeHomeAck = takeMeHomeAckCount), priority = true)
+                }
+            }
+        }, 4000L)
+    }
+
     fun sendWhatsAppAlert(
         senderName: String,
         alertType: AlertType = AlertType.WHATSAPP
@@ -2089,13 +2327,16 @@ class BajajBleManager private constructor(private val context: Context) {
         }, 6000L)
         val pkt = OtcPacketBuilder.buildWhatsAppAlertPacket(senderName, alertType)
         _lastSentPacket.value = pkt
-        DebugLogRepository.bleTx("0410", pkt)
-        alertsCharacteristic?.let { target ->
-            if (isLinkReady) {
-                // Pause turn-by-turn stream for 6 seconds so the cluster doesn't immediately overwrite the alert
-                alertDisplayHoldUntilMs = System.currentTimeMillis() + 6000L
-                enqueueWrite(target, pkt, priority = true)
-            }
+        val target = alertsCharacteristic
+        if (target != null && isLinkReady) {
+            currentAlertCount = (currentAlertCount + 1) and 0xFF
+            // Pause turn-by-turn stream for 6 seconds so the cluster doesn't immediately overwrite the alert
+            alertDisplayHoldUntilMs = System.currentTimeMillis() + 6000L
+            enqueueWrite(target, pkt, priority = true)
+            // Bump 0210 V2 smsCount/alert counter so 2025+ N160 LCD firmware surfaces the new alert
+            dispatchGeneralPacketOnBle()
+        } else {
+            Log.d(TAG, "0410 alert not transmitted (linkReady=$isLinkReady, hasChar=${target != null})")
         }
     }
 
@@ -2225,13 +2466,14 @@ class BajajBleManager private constructor(private val context: Context) {
             return
         }
 
-        // TBT frames are time-sensitive: drop stale TBT writes from the queue before inserting
-        // so the cluster always gets the freshest direction, not one queued 2 seconds ago.
-        if (priority && char.uuid == TBT_NAV_CHAR_UUID) {
+        // TBT (0110) and General/Caller-ID (0210) frames carry latest state:
+        // drop stale pending copies in the queue so the cluster gets the freshest arrow, caller name,
+        // battery, and signal instead of draining outdated intermediate updates.
+        if ((priority && char.uuid == TBT_NAV_CHAR_UUID) || char.uuid == GENERAL_CHAR_UUID) {
             val iter = writeQueue.iterator()
             while (iter.hasNext()) {
                 val op = iter.next()
-                if (op is QueuedGattOp.WriteCharacteristic && op.characteristic.uuid == TBT_NAV_CHAR_UUID) {
+                if (op is QueuedGattOp.WriteCharacteristic && op.characteristic.uuid == char.uuid) {
                     iter.remove()
                 }
             }
@@ -2297,9 +2539,11 @@ class BajajBleManager private constructor(private val context: Context) {
                     DebugLogRepository.bleTx("0110", item.data, rateLimitKey = decodedKey, minIntervalMs = 4_000L)
                 }
                 "0210" -> {
-                    val callByte = if (item.data.size > 18) item.data[18].toInt() and 0xFF else 0
-                    val batByte = if (item.data.size > 14) item.data[14].toInt() and 0xFF else 0
-                    val rateKey = "0210:${item.data.size}:$callByte:$batByte"
+                    val statusByte = if (item.data.size > 1) item.data[1].toInt() and 0xFF else 0
+                    val sigByte = if (item.data.size > 2) item.data[2].toInt() and 0xFF else 0
+                    val hasCallerByte = if (item.data.size > 18) item.data[18].toInt() and 0xFF else 0
+                    val smsByte = if (item.data.size > 15) item.data[15].toInt() and 0xFF else 0
+                    val rateKey = "0210:${item.data.size}:$statusByte:$sigByte:$hasCallerByte:$smsByte"
                     DebugLogRepository.bleTx("0210", item.data, rateLimitKey = rateKey, minIntervalMs = 15_000L)
                 }
                 else -> DebugLogRepository.bleTx(shortId, item.data)

@@ -403,9 +403,10 @@ object OtcPacketBuilder {
             batteryPercent >= 20 -> 1
             else -> 0
         }
-        b[1] = (((batBars and 0x07) shl 3) or (callState.value and 0x0F)).toByte()
+        b[1] = (((batBars and 0x07) shl 3) or (callState.value and 0x07)).toByte()
 
-        b[2] = (signalBars.coerceIn(0, 7) and 0x07).toByte()
+        // LCD clusters display 0..4 signal bars; clamp out-of-range values (>=5) so the icon never drops
+        b[2] = signalBars.coerceIn(0, 4).toByte()
 
         b[3] = if (callState == CallState.ACTIVE_CALL) 1 else 0
         b[4] = if (callState == CallState.ACTIVE_CALL) 0 else 1

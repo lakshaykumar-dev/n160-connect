@@ -461,7 +461,7 @@ object DebugLogRepository {
     private fun summarizeGeneralPacket(b: ByteArray): String {
         if (b.size < OtcPacketBuilder.GENERAL_LEGACY_SIZE) return "General malformed (${b.size}B)"
         val isV2 = b.size >= OtcPacketBuilder.GENERAL_PACKET_SIZE
-        val callCode = b[1].toInt() and 0x0F
+        val callCode = if (isV2) b[1].toInt() and 0x0F else b[1].toInt() and 0x07
         val callName = CallState.entries.firstOrNull { it.value == callCode }?.name ?: "CALL_$callCode"
         val batBars = if (isV2) (b[1].toInt() ushr 4) and 0x03 else (b[1].toInt() ushr 3) and 0x07
         val vol = b[0].toInt() and 0x0F

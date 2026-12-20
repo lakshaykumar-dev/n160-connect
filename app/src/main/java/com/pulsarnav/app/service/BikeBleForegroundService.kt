@@ -39,6 +39,9 @@ class BikeBleForegroundService : Service {
         const val ACTION_DROP_MEDIA_PROJECTION = "com.pulsarnav.action.DROP_MEDIA_PROJECTION"
         const val ACTION_START_NAV_LOCATION = "com.pulsarnav.action.START_NAV_LOCATION"
         const val ACTION_STOP_NAV_LOCATION = "com.pulsarnav.action.STOP_NAV_LOCATION"
+        const val ACTION_GREET_METER = "com.pulsarnav.action.GREET_METER"
+        const val ACTION_TEST_ARROW = "com.pulsarnav.action.TEST_ARROW"
+        const val ACTION_OPEN_FIND_BIKE = "com.pulsarnav.action.FIND_BIKE"
         const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
         const val EXTRA_KEEP_WIFI_MIRROR = "extra_keep_wifi_mirror"
@@ -79,6 +82,12 @@ class BikeBleForegroundService : Service {
         }
 
         fun startForTftCockpitMirror(context: Context) {
+            if (com.pulsarnav.app.data.AppSettings.getInstance(context).clusterConsoleType ==
+                com.pulsarnav.app.data.AppSettings.CLUSTER_CONSOLE_LCD
+            ) {
+                Log.d(TAG, "TFT Wi-Fi Mirror disabled for Pulsar N160 (Segmented LCD)")
+                return
+            }
             val intent = Intent(context, BikeBleForegroundService::class.java).apply {
                 action = ACTION_START_TFT_COCKPIT_MIRROR
             }
@@ -86,6 +95,12 @@ class BikeBleForegroundService : Service {
         }
 
         fun startForTftLiveCast(context: Context, resultCode: Int, data: Intent) {
+            if (com.pulsarnav.app.data.AppSettings.getInstance(context).clusterConsoleType ==
+                com.pulsarnav.app.data.AppSettings.CLUSTER_CONSOLE_LCD
+            ) {
+                Log.d(TAG, "TFT Live Cast disabled for Pulsar N160 (Segmented LCD)")
+                return
+            }
             val intent = Intent(context, BikeBleForegroundService::class.java).apply {
                 action = ACTION_START_TFT_LIVE_CAST
                 putExtra(EXTRA_PROJECTION_RESULT_CODE, resultCode)
@@ -216,6 +231,9 @@ class BikeBleForegroundService : Service {
         super.onCreate()
         activeInstance = this
         acquireWakeLock()
+        try {
+            com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(applicationContext).initialize()
+        } catch (_: Exception) {}
         initCallManagerIfPermitted()
         try {
             val filter = android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)
@@ -291,6 +309,9 @@ class BikeBleForegroundService : Service {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         acquireWakeLock()
+        try {
+            com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(applicationContext).initialize()
+        } catch (_: Exception) {}
         initCallManagerIfPermitted()
 
         when (intent?.action) {
@@ -357,10 +378,14 @@ class BikeBleForegroundService : Service {
                 updateWifiLock(false)
                 TftWifiMirrorManager.getInstance(this).stopMirroring()
                 if (!isNavLocationActive && isBleIdleForService()) {
-                    promoteMinimalBeforeAbort()
-                    isRunning = false
-                    stopSelf()
-                    return START_NOT_STICKY
+                    val autoConnect = com.pulsarnav.app.data.AppSettings.getInstance(this).isAutoConnectEnabled
+                    if (!autoConnect) {
+                        promoteMinimalBeforeAbort()
+                        isRunning = false
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    Log.i(TAG, "Bike disconnected but auto-connect is ON — keeping service alive for next ignition ON")
                 }
                 promoteToForeground(
                     includeMediaProjection = false,
@@ -382,6 +407,19 @@ class BikeBleForegroundService : Service {
             ACTION_RECENTER_TFT_MAP -> {
                 TftWifiMirrorManager.getInstance(this).triggerRecenter()
             }
+            ACTION_GREET_METER -> {
+                val ble = BajajBleManager.getInstance(applicationContext)
+                if (ble.isLinkReady) {
+                    val text = com.pulsarnav.app.data.AppSettings.getInstance(applicationContext).getWelcomeMeterText()
+                    ble.sendCustomMeterMessage(text)
+                }
+            }
+            ACTION_TEST_ARROW -> {
+                val ble = BajajBleManager.getInstance(applicationContext)
+                if (ble.isLinkReady) {
+                    ble.sendQuickTestArrow()
+                }
+            }
             ACTION_START_NAV_LOCATION -> {
                 isNavLocationActive = true
                 val started = promoteToForeground(
@@ -397,10 +435,14 @@ class BikeBleForegroundService : Service {
             ACTION_STOP_NAV_LOCATION -> {
                 isNavLocationActive = false
                 if (!isWifiMirrorActive && !isMediaProjectionActive && isBleIdleForService()) {
-                    promoteMinimalBeforeAbort()
-                    isRunning = false
-                    stopSelf()
-                    return START_NOT_STICKY
+                    val autoConnect = com.pulsarnav.app.data.AppSettings.getInstance(this).isAutoConnectEnabled
+                    if (!autoConnect) {
+                        promoteMinimalBeforeAbort()
+                        isRunning = false
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    Log.i(TAG, "Nav stopped but auto-connect is ON — keeping service alive for next ignition ON")
                 }
                 promoteToForeground(
                     includeMediaProjection = isMediaProjectionActive,
@@ -625,6 +667,30 @@ class BikeBleForegroundService : Service {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val settings = com.pulsarnav.app.data.AppSettings.getInstance(applicationContext)
+        if (settings.isAutoConnectEnabled) {
+            Log.i(TAG, "App swiped from Recents — keeping BLE auto-connect active for Pulsar N160")
+            try {
+                com.pulsarnav.app.ble.BajajBleManager.getInstance(applicationContext)
+                    .startAutoConnect(force = true)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed keeping auto-connect active on task removal: ${e.message}")
+            }
+            try {
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(
+                        "PulsarNav N160 Active",
+                        "Listening in background to auto-connect to your bike"
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
     override fun onDestroy() {
         isRunning = false
         isWifiMirrorActive = false
@@ -712,6 +778,42 @@ class BikeBleForegroundService : Service {
             val cycleTitle = if (com.pulsarnav.app.data.AppSettings.getInstance(this).tftMirrorMode == com.pulsarnav.app.data.AppSettings.TFT_MODE_HUD) "Map View" else "HUD View"
             builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, cycleTitle, cycleIntent)
             builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Recenter", recenterIntent)
+        } else {
+            // Quick-glance N160 lock-screen notification controls
+            val tel = com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(this).telemetryState.value
+            val ride = com.pulsarnav.app.location.RideTrackerManager.getInstance(this).liveState.value
+            val liveText = if (ride.isRiding) {
+                "Riding ${com.pulsarnav.app.location.formatRideDuration(ride.durationSec)} · ${ride.currentSpeedKmh} km/h · Bat ${tel.batteryPercent}% · Sig ${tel.signalBars}/4"
+            } else {
+                "Ready for N160 · Bat ${tel.batteryPercent}% · Sig ${tel.signalBars}/4"
+            }
+            builder.setContentText(liveText)
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+            val greetIntent = PendingIntent.getService(
+                this,
+                10,
+                Intent(this, BikeBleForegroundService::class.java).apply { action = ACTION_GREET_METER },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val arrowIntent = PendingIntent.getService(
+                this,
+                11,
+                Intent(this, BikeBleForegroundService::class.java).apply { action = ACTION_TEST_ARROW },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val findBikeIntent = PendingIntent.getActivity(
+                this,
+                12,
+                Intent(this, MainActivity::class.java).apply {
+                    action = ACTION_OPEN_FIND_BIKE
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Greet", greetIntent)
+            builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Test Arrow", arrowIntent)
+            builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Find Bike", findBikeIntent)
         }
 
         return builder.build()

@@ -339,13 +339,13 @@ class NavigationHubController(
     fun showNavigationHubBottomSheet(initialInput: String? = null, autoStart: Boolean = false) {
         val mapEngine = TftNavigationMapEngine.getInstance(activity)
         val tftEnabled = isTftUiEnabled()
-        if (tftEnabled) {
-            mapEngine.startLocationTracking()
-        }
+        // Always warm up location tracking (even on N160 Segmented LCD) so place search biases nearby.
+        mapEngine.startLocationTracking()
         val dialog = BottomSheetDialog(activity, R.style.ObsidianBottomSheetDialog)
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val sheetBinding = BottomSheetNavigationHubBinding.inflate(LayoutInflater.from(activity))
         dialog.setContentView(sheetBinding.root)
+        N160CompanionSheets.applyImeSafeSheet(dialog, sheetBinding.root)
 
         val theme = themeProvider()
         val dp = { v: Int -> CockpitThemeApplier.dpToPx(activity, v) }
@@ -941,6 +941,14 @@ class NavigationHubController(
         } else {
             sheetBinding.etNavDestination.requestFocus()
             dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        }
+
+        dialog.setOnDismissListener {
+            searchJob?.cancel()
+            searchJob = null
+            if (!tftEnabled && !mapEngine.uiState.value.routeActive) {
+                mapEngine.stopLocationTracking()
+            }
         }
 
         dialog.show()

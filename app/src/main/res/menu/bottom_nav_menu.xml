@@ -6,8 +6,8 @@
         android:title="Home" />
     <item
         android:id="@+id/nav_fuel"
-        android:icon="@drawable/ic_fuel"
-        android:title="Fuel" />
+        android:icon="@drawable/ic_trips"
+        android:title="Trips" />
     <item
         android:id="@+id/nav_support"
         android:icon="@drawable/ic_support"

@@ -1,18 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Daylight Surface Palette (Default / Light Mode) -->
-    <color name="background">#F4F5F8</color>
-    <color name="surface">#FFFFFF</color>
+    <!-- MILO Calm Alabaster Surface Palette (Default / Light Mode) -->
+    <color name="background">#F3F2F0</color>
+    <color name="surface">#F8F7F5</color>
     <color name="surface_card">#FFFFFF</color>
-    <color name="surface_elevated">#EAECEF</color>
-    <color name="surface_border">#E2E8F0</color>
-    <color name="surface_border_subtle">#CBD5E1</color>
+    <color name="surface_elevated">#ECEBE9</color>
+    <color name="surface_border">#E5E1EC</color>
+    <color name="surface_border_subtle">#D8D3E1</color>
+
+    <!-- MILO Lavender & Brand Accent System -->
+    <color name="milo_lavender_light">#D5C8E4</color>
+    <color name="milo_lavender_mid">#AD98C6</color>
+    <color name="milo_lavender_deep">#8C77AD</color>
+    <color name="milo_lavender_mist">#F1ECF6</color>
 
     <!-- Pulsar Glossy Wine Red Color System -->
-    <color name="wine_red">#9E1B32</color>
-    <color name="wine_red_light">#B31B36</color>
-    <color name="wine_red_subtle">#FDEBEF</color>
-    <color name="wine_red_border">#F3C4CE</color>
+    <color name="wine_red">#8C77AD</color>
+    <color name="wine_red_light">#78619C</color>
+    <color name="wine_red_subtle">#F1ECF6</color>
+    <color name="wine_red_border">#DBD0EA</color>
 
     <!-- Theme 2: Stealth Carbon Mono -->
     <color name="stealth_primary">#475569</color>
@@ -28,22 +34,22 @@
     <!-- Theme 5: DTS-i Liquid Blue -->
     <color name="blue_primary">#0284C7</color>
 
-    <!-- Typography Hierarchy (Default / Light Mode) -->
-    <color name="text_primary">#0F172A</color>
-    <color name="text_secondary">#475569</color>
-    <color name="text_tertiary">#64748B</color>
+    <!-- Typography Hierarchy (MILO Calm Ink) -->
+    <color name="text_primary">#1D1C20</color>
+    <color name="text_secondary">#54505D</color>
+    <color name="text_tertiary">#807C88</color>
 
-    <!-- Status Accents (Light Mode Defaults; Dark Mode in values-night) -->
-    <color name="status_connected">#16A34A</color>
-    <color name="status_connected_subtle">#DCFCE7</color>
+    <!-- Status Accents (Soft MILO Calm Tones) -->
+    <color name="status_connected">#2F8564</color>
+    <color name="status_connected_subtle">#E4F3EC</color>
 
-    <color name="status_scanning">#D97706</color>
-    <color name="status_scanning_subtle">#FEF3C7</color>
+    <color name="status_scanning">#B77B2A</color>
+    <color name="status_scanning_subtle">#FBF2E4</color>
 
-    <color name="status_disconnected">#9E1B32</color>
-    <color name="status_disconnected_subtle">#FEE2E2</color>
+    <color name="status_disconnected">#8C77AD</color>
+    <color name="status_disconnected_subtle">#F1ECF6</color>
 
     <!-- Material Design 3 Mapping -->
-    <color name="primary">#9E1B32</color>
+    <color name="primary">#8C77AD</color>
     <color name="on_primary">#FFFFFF</color>
 </resources>

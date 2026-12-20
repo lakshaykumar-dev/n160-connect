@@ -56,13 +56,13 @@ private data class AccentSpec(
 object CockpitThemePalette {
 
     private val LIGHT_SURFACE = SurfacePalette(
-        backgroundColor = oledHex("#F4F5F8"),
-        surfaceColor = oledHex("#FFFFFF"),
+        backgroundColor = oledHex("#F3F2F0"),
+        surfaceColor = oledHex("#F8F7F5"),
         cardColor = oledHex("#FFFFFF"),
-        cardBorderColor = oledHex("#E2E8F0"),
-        textPrimaryColor = oledHex("#0F172A"),
-        textSecondaryColor = oledHex("#475569"),
-        textTertiaryColor = oledHex("#64748B")
+        cardBorderColor = oledHex("#E6E2EE"),
+        textPrimaryColor = oledHex("#1D1C20"),
+        textSecondaryColor = oledHex("#54505D"),
+        textTertiaryColor = oledHex("#807C88")
     )
 
     private val DARK_SURFACE = SurfacePalette(
@@ -86,7 +86,7 @@ object CockpitThemePalette {
     )
 
     private val LIGHT_SPECS = mapOf(
-        AppSettings.THEME_AMOLED to AccentSpec(AppSettings.THEME_AMOLED, "Pearl Minimal", "#0F172A", OLED_WHITE, "#0F172A", "#F1F5F9", "#CBD5E1"),
+        AppSettings.THEME_AMOLED to AccentSpec(AppSettings.THEME_AMOLED, "MILO Lavender", "#8C77AD", OLED_WHITE, "#78619C", "#F1ECF6", "#DBD0EA"),
         AppSettings.THEME_STEALTH to AccentSpec(AppSettings.THEME_STEALTH, "Stealth Platinum", "#334155", OLED_WHITE, "#334155", "#F1F5F9", "#CBD5E1"),
         AppSettings.THEME_AMBER to AccentSpec(AppSettings.THEME_AMBER, "Neon Amber", "#D97706", OLED_WHITE, "#B45309", "#FEF3C7", "#FDE68A"),
         AppSettings.THEME_MINT to AccentSpec(AppSettings.THEME_MINT, "Hyper Mint", "#059669", OLED_WHITE, "#047857", "#ECFDF5", "#A7F3D0"),
