@@ -419,17 +419,15 @@ class OtcPacketBuilderTest {
     }
 
     @Test
-    fun vehicleCatalog_containsNs400zProfile() {
-        val model = VehicleCatalog.getModelById("ns400z")
-        assertEquals("ns400z", model.id)
-        assertEquals("Pulsar NS400Z", model.name)
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.TFT_COLOR_ONLY, model.clusterType)
+    fun vehicleCatalog_containsN160ProfileOnly() {
+        val model = VehicleCatalog.getModelById("n160")
+        assertEquals("n160", model.id)
+        assertEquals("Pulsar N160", model.name)
+        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.LCD_MONOCHROME_ONLY, model.clusterType)
+        assertEquals(1, VehicleCatalog.MODELS.size)
 
-        val ns125 = VehicleCatalog.getModelById("ns125")
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.LCD_MONOCHROME_ONLY, ns125.clusterType)
-
-        val ns200 = VehicleCatalog.getModelById("ns200")
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.DUAL_LCD_OR_TFT, ns200.clusterType)
+        // Legacy/unknown IDs cleanly fall back to the N160 profile
+        assertEquals("n160", VehicleCatalog.getModelById("ns400z").id)
     }
 
     private fun assertChecksumValid(packet: ByteArray, checksumIndex: Int) {

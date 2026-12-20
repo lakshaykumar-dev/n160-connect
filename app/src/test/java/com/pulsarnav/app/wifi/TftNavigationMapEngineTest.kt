@@ -544,11 +544,12 @@ class TftNavigationMapEngineTest {
 
         val photon = TftMapMathAndParser.parsePhotonSearchResults(photonJson, originLat = 12.9716, originLng = 77.5946)
         assertEquals(2, photon.size)
-        assertEquals("Indiranagar", photon[0].title)
-        assertTrue(photon[0].subtitle.contains("100 Feet Road"))
-        assertTrue((photon[0].distanceMeters ?: 0.0) > 4000.0)
-        assertEquals("MG Road", photon[1].title)
-        assertTrue((photon[1].distanceMeters ?: 999.0) < 50.0)
+        // Nearest-first sort puts MG Road (< 50m) ahead of Indiranagar (> 4000m)
+        assertEquals("MG Road", photon[0].title)
+        assertTrue((photon[0].distanceMeters ?: 999.0) < 50.0)
+        assertEquals("Indiranagar", photon[1].title)
+        assertTrue(photon[1].subtitle.contains("100 Feet Road"))
+        assertTrue((photon[1].distanceMeters ?: 0.0) > 4000.0)
 
         val nominatimJson = """
             [
