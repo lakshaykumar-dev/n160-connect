@@ -17,6 +17,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import com.pulsarnav.app.ble.BajajBleManager
 import com.pulsarnav.app.ble.BleConnectionState
 import com.pulsarnav.app.ui.MainActivity
@@ -216,6 +218,7 @@ class BikeBleForegroundService : Service {
     }
 
     private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var isScreenLockReceiverRegistered = false
 
@@ -231,7 +234,13 @@ class BikeBleForegroundService : Service {
         super.onCreate()
         com.pulsarnav.app.debug.DebugLogRepository.attachStore(java.io.File(filesDir, "debug_log.tsv"))
         activeInstance = this
-        acquireWakeLock()
+        // Keep the CPU awake only while the meter is connected. With the bike off, the pending
+        // connectGatt(autoConnect) lives in the Bluetooth chip and wakes us on ignition ON.
+        serviceScope.launch {
+            BajajBleManager.getInstance(applicationContext).connectionState.collect { state ->
+                if (state is BleConnectionState.Connected) acquireWakeLock() else releaseWakeLock()
+            }
+        }
         try {
             com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(applicationContext).initialize()
         } catch (_: Exception) {}
@@ -263,6 +272,17 @@ class BikeBleForegroundService : Service {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to acquire WakeLock: ${e.message}")
         }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let {
+                if (it.isHeld) {
+                    it.release()
+                    Log.d(TAG, "Partial WakeLock released (bike not connected)")
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     @Suppress("DEPRECATION")
@@ -309,7 +329,6 @@ class BikeBleForegroundService : Service {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        acquireWakeLock()
         try {
             com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(applicationContext).initialize()
         } catch (_: Exception) {}
@@ -715,11 +734,8 @@ class BikeBleForegroundService : Service {
         try {
             updateWifiLock(false)
         } catch (_: Exception) {}
-        try {
-            wakeLock?.let {
-                if (it.isHeld) it.release()
-            }
-        } catch (_: Exception) {}
+        serviceScope.cancel()
+        releaseWakeLock()
         wakeLock = null
         Log.d(TAG, "BikeBleForegroundService destroyed")
         if (activeInstance === this) {
