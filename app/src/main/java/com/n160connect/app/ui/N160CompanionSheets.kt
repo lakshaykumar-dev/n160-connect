@@ -737,6 +737,73 @@ object N160CompanionSheets {
         swRow.addView(swAutoSms)
         root.addView(swRow)
 
+        fun warnIfSmsNotReady() {
+            if (settings.familyPhone.isBlank()) {
+                onFeedback("Add a family phone number to send alerts")
+            } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                onFeedback("Grant SMS permission in Account → Telephony Permissions for alerts")
+            }
+        }
+
+        // Speeding alert: SMS when riding over this speed (empty = off)
+        val speedRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(context, 4), 0, dp(context, 8))
+        }
+        speedRow.addView(TextView(context).apply {
+            text = "SMS if I ride faster than (empty = off)"
+            setTextColor(Color.parseColor("#1D1C20"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val etSpeed = android.widget.EditText(context).apply {
+            hint = "km/h"
+            setText(settings.familySpeedAlertKmh.takeIf { it > 0 }?.toString().orEmpty())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(3))
+            gravity = Gravity.CENTER
+            background = roundedCard(context, "#F8F7F5", "#E5E1EC", 14)
+            setTextColor(Color.parseColor("#1D1C20"))
+            setHintTextColor(Color.parseColor("#807C88"))
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+            setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) {
+                    saveContacts()
+                    settings.familySpeedAlertKmh = text.toString().toIntOrNull() ?: 0
+                    if (settings.familySpeedAlertKmh > 0) warnIfSmsNotReady()
+                }
+            }
+        }
+        speedRow.addView(etSpeed, LinearLayout.LayoutParams(dp(context, 76), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(speedRow)
+
+        // Stop alert: bike still on but no movement for 5 minutes (fall, breakdown)
+        val stopRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(context, 4), 0, dp(context, 8))
+        }
+        stopRow.addView(TextView(context).apply {
+            text = "SMS if I stop for 5 minutes with the bike on"
+            setTextColor(Color.parseColor("#1D1C20"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        stopRow.addView(com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+            isChecked = settings.isFamilyStopAlertEnabled
+            trackTintList = swAutoSms.trackTintList
+            thumbTintList = swAutoSms.thumbTintList
+            setOnCheckedChangeListener { _, checked ->
+                saveContacts()
+                settings.isFamilyStopAlertEnabled = checked
+                if (checked) warnIfSmsNotReady()
+            }
+        })
+        root.addView(stopRow)
+
         // Email + WhatsApp side-by-side
         val rowBtns = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -818,7 +885,10 @@ object N160CompanionSheets {
             }
         )
 
-        sheet.setOnDismissListener { saveContacts() }
+        sheet.setOnDismissListener {
+            saveContacts()
+            settings.familySpeedAlertKmh = etSpeed.text.toString().toIntOrNull() ?: 0
+        }
         sheet.setContentView(scroll)
         applyImeSafeSheet(sheet, scroll)
         sheet.show()

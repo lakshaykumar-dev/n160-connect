@@ -93,6 +93,11 @@ class RideTrackerManager private constructor(private val context: Context) {
         // Bike switched on but never ridden (GPS drift only) must not become a trip
         private const val MIN_SAVE_DISTANCE_KM = 0.5
         private const val FAMILY_SMS_INTERVAL_MS = 10 * 60 * 1000L
+        private const val SPEED_ALERT_SUSTAIN_MS = 5_000L       // over the limit this long, so one GPS spike doesn't count
+        private const val SPEED_ALERT_COOLDOWN_MS = 10 * 60 * 1000L
+        private const val STOP_ALERT_AFTER_MS = 5 * 60 * 1000L
+        private const val STOP_RADIUS_M = 50f                   // staying within this counts as not moving
+        private const val STOP_ALERT_MIN_RIDE_M = 500.0         // only after the ride has really started
 
         @Volatile
         private var INSTANCE: RideTrackerManager? = null
@@ -127,6 +132,11 @@ class RideTrackerManager private constructor(private val context: Context) {
     private var baselineRollDeg: Double? = null
     private var lastLocation: Location? = null
     private var rideStartFix: Location? = null
+    private var overSpeedSinceMs = 0L
+    private var lastSpeedAlertMs = 0L
+    private var stopAnchor: Location? = null
+    private var stopAnchorMs = 0L
+    private var stopAlertSent = false
     private var lastPointSavedMs = 0L
     private val trackPoints = mutableListOf<RideTrackPoint>()
     private val geocodingInFlight = mutableSetOf<String>()
@@ -149,6 +159,7 @@ class RideTrackerManager private constructor(private val context: Context) {
                 maxLeanDeg = maxLeanDeg,
                 pointCount = trackPoints.size
             )
+            checkStopAlert()
             mainHandler.postDelayed(this, 1000L)
         }
     }
@@ -201,6 +212,10 @@ class RideTrackerManager private constructor(private val context: Context) {
             baselineRollDeg = null
             lastLocation = null
             rideStartFix = getBestQuickLocation()
+            overSpeedSinceMs = 0L
+            lastSpeedAlertMs = 0L
+            stopAnchor = null
+            stopAlertSent = false
             lastPointSavedMs = 0L
             trackPoints.clear()
 
@@ -223,10 +238,38 @@ class RideTrackerManager private constructor(private val context: Context) {
         }
     }
 
-    /** Texts the family phone a Google Maps pin, when "SMS my location during rides" is on. */
-    private fun sendFamilyLocationSms(what: String) {
+    private fun checkSpeedAlert(speedKmh: Double) {
+        val limit = com.n160connect.app.data.AppSettings.getInstance(context).familySpeedAlertKmh
+        val now = SystemClock.elapsedRealtime()
+        if (limit <= 0 || speedKmh <= limit) {
+            overSpeedSinceMs = 0L
+            return
+        }
+        if (overSpeedSinceMs == 0L) overSpeedSinceMs = now
+        val sustained = now - overSpeedSinceMs >= SPEED_ALERT_SUSTAIN_MS
+        val cooledDown = lastSpeedAlertMs == 0L || now - lastSpeedAlertMs >= SPEED_ALERT_COOLDOWN_MS
+        if (sustained && cooledDown) {
+            lastSpeedAlertMs = now
+            sendFamilyLocationSms("is riding at %.0f km/h, over the %d km/h limit".format(speedKmh, limit), alert = true)
+        }
+    }
+
+    /** Bike still connected but the rider hasn't moved for 5 minutes: maybe a fall or breakdown. */
+    private fun checkStopAlert() {
+        if (stopAlertSent || stopAnchor == null || distanceMeters < STOP_ALERT_MIN_RIDE_M) return
+        if (!com.n160connect.app.data.AppSettings.getInstance(context).isFamilyStopAlertEnabled) return
+        if (SystemClock.elapsedRealtime() - stopAnchorMs < STOP_ALERT_AFTER_MS) return
+        stopAlertSent = true
+        sendFamilyLocationSms("has not moved for 5 minutes and the bike is still on. Please check they are OK", alert = true)
+    }
+
+    /**
+     * Texts the family phone a Google Maps pin. Ride updates need "SMS my location during rides";
+     * speed and stop alerts ([alert] = true) have their own settings.
+     */
+    private fun sendFamilyLocationSms(what: String, alert: Boolean = false) {
         val settings = com.n160connect.app.data.AppSettings.getInstance(context)
-        if (!settings.isAutoRideStartSmsEnabled) return
+        if (!alert && !settings.isAutoRideStartSmsEnabled) return
         val phone = settings.familyPhone.trim()
         if (phone.isEmpty()) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
@@ -499,6 +542,13 @@ class RideTrackerManager private constructor(private val context: Context) {
         } else 0.0
         currentSpeedKmh = speedKmh
         if (speedKmh > topSpeedKmh) topSpeedKmh = speedKmh
+        checkSpeedAlert(speedKmh)
+        val anchor = stopAnchor
+        if (anchor == null || anchor.distanceTo(loc) > STOP_RADIUS_M) {
+            stopAnchor = loc
+            stopAnchorMs = SystemClock.elapsedRealtime()
+            stopAlertSent = false
+        }
 
         if (loc.hasAltitude()) {
             currentElevationM = loc.altitude

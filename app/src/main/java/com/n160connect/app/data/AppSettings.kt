@@ -100,6 +100,8 @@ class AppSettings(context: Context) {
         const val KEY_FAMILY_EMAIL = "n160_family_email"
         const val KEY_FAMILY_PHONE = "n160_family_phone"
         const val KEY_AUTO_RIDE_START_SMS = "n160_auto_ride_start_sms"
+        const val KEY_FAMILY_SPEED_ALERT_KMH = "n160_family_speed_alert_kmh"
+        const val KEY_FAMILY_STOP_ALERT = "n160_family_stop_alert"
 
         const val CLUSTER_CONSOLE_AUTO = "auto"
         const val CLUSTER_CONSOLE_TFT = "tft"
@@ -794,6 +796,20 @@ class AppSettings(context: Context) {
         get() = getSafeBoolean(KEY_AUTO_RIDE_START_SMS, false)
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_RIDE_START_SMS, value).apply()
+        }
+
+    /** SMS the family when riding faster than this (km/h); 0 = off. */
+    var familySpeedAlertKmh: Int
+        get() = getSafeInt(KEY_FAMILY_SPEED_ALERT_KMH, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_FAMILY_SPEED_ALERT_KMH, value.coerceIn(0, 250)).apply()
+        }
+
+    /** SMS the family when the bike is connected but hasn't moved for 5 minutes. */
+    var isFamilyStopAlertEnabled: Boolean
+        get() = getSafeBoolean(KEY_FAMILY_STOP_ALERT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FAMILY_STOP_ALERT, value).apply()
         }
 
     fun getWelcomeMeterText(): String {
