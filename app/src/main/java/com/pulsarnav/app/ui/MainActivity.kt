@@ -304,11 +304,12 @@ class MainActivity : AppCompatActivity() {
         appSettings.clusterConsoleType = AppSettings.CLUSTER_CONSOLE_LCD
         appSettings.isAutoWifiMirrorEnabled = false
         appSettings.isSetupCompleted = true
-        // One-time default migration: 2025+ Pulsar N160 LCD (PULSAR1494) uses 0210 V2 (89B) for Caller ID & alerts
+        // One-time migration back to the 55-byte legacy 0210 frame: forcing the 89-byte V2 frame on the
+        // N160 LCD left battery, signal, caller ID and alerts blank. V2 stays available as a manual toggle.
         val n160Prefs = getSharedPreferences("pulsarnav_n160_migrations", MODE_PRIVATE)
-        if (!n160Prefs.getBoolean("lcd_v2_default_applied_v1", false)) {
-            appSettings.isLcdUseGeneralV2Enabled = true
-            n160Prefs.edit().putBoolean("lcd_v2_default_applied_v1", true).apply()
+        if (!n160Prefs.getBoolean("lcd_legacy_general_restored_v2", false)) {
+            appSettings.isLcdUseGeneralV2Enabled = false
+            n160Prefs.edit().putBoolean("lcd_legacy_general_restored_v2", true).apply()
         }
         if (appSettings.bikeName.contains("NS200", ignoreCase = true) ||
             appSettings.bikeName.contains("NS400", ignoreCase = true) ||

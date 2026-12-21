@@ -755,7 +755,7 @@ class AppSettings(context: Context) {
         }
 
     var isLcdUseGeneralV2Enabled: Boolean
-        get() = getSafeBoolean(KEY_LCD_USE_GENERAL_V2, true)
+        get() = getSafeBoolean(KEY_LCD_USE_GENERAL_V2, false)
         set(value) {
             prefs.edit().putBoolean(KEY_LCD_USE_GENERAL_V2, value).apply()
         }

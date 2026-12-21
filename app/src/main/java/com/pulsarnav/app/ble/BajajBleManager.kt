@@ -1076,6 +1076,9 @@ class BajajBleManager private constructor(private val context: Context) {
         } else if (isTftCluster()) {
             bleHandler.removeCallbacks(delayedMediaSyncRunnable)
             bleHandler.postDelayed(delayedMediaSyncRunnable, 350)
+        } else {
+            // LCD just paired mid-session: resend status that was rejected before encryption
+            dispatchGeneralPacketOnBle()
         }
     }
 
@@ -1083,7 +1086,19 @@ class BajajBleManager private constructor(private val context: Context) {
         if (com.pulsarnav.app.data.AppSettings.getInstance(context).clusterConsoleType ==
             com.pulsarnav.app.data.AppSettings.CLUSTER_CONSOLE_LCD
         ) {
-            Log.i(TAG, "Ignoring TFT protocol upgrade ($reason): locked to Segmented LCD (Pulsar N160)")
+            // Stay on LCD frames, but the cluster still wants an encrypted link: pair it, and keep the
+            // write queue moving (callers return without advancing it, which froze every later write).
+            Log.i(TAG, "Auth needed ($reason) on Segmented LCD (Pulsar N160): bonding, keeping LCD protocol")
+            DebugLogRepository.bleEvent("LCD auth required -> bonding ($reason)")
+            try {
+                if (gatt.device.bondState == BluetoothDevice.BOND_NONE) {
+                    ensureBondReceiverRegistered()
+                    isWaitingForBondCompletion = gatt.device.createBond()
+                }
+            } catch (se: SecurityException) {
+                Log.w(TAG, "createBond failed: ${se.message}")
+            }
+            advanceWriteQueueOrFinishDisconnect()
             return
         }
         if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN && isWaitingForBondCompletion) return

@@ -90,8 +90,8 @@ class RideTrackerManager private constructor(private val context: Context) {
         private const val MAX_POINTS_PER_RIDE = 240
         private const val MIN_POINT_DISTANCE_M = 15f
         private const val MIN_POINT_INTERVAL_MS = 4000L
-        private const val MIN_SAVE_DURATION_SEC = 10L
-        private const val MIN_SAVE_DISTANCE_KM = 0.05
+        // Bike switched on but never ridden (GPS drift only) must not become a trip
+        private const val MIN_SAVE_DISTANCE_KM = 0.5
 
         @Volatile
         private var INSTANCE: RideTrackerManager? = null
@@ -266,20 +266,17 @@ class RideTrackerManager private constructor(private val context: Context) {
             val distKm = distanceMeters / 1000.0
             val avgSpeed = if (durationSec > 0L) distKm / (durationSec / 3600.0) else 0.0
 
-            if (durationSec >= MIN_SAVE_DURATION_SEC || distKm >= MIN_SAVE_DISTANCE_KM) {
-                var startOdoKm: Double? = null
-                var endOdoKm: Double? = null
-                if (distKm >= MIN_SAVE_DISTANCE_KM && distKm.isFinite()) {
-                    val maint = MaintenanceManager.getInstance(context)
-                    startOdoKm = maint.status.value.totalOdometerKm
-                    maint.addDistance(distKm)
-                    endOdoKm = maint.status.value.totalOdometerKm
-                    Log.i(TAG, "Auto-updated ODO after trip: %.1f -> %.1f km (+%.2f km)".format(startOdoKm, endOdoKm, distKm))
-                }
+            if (distKm.isFinite() && distKm >= MIN_SAVE_DISTANCE_KM) {
+                val maint = MaintenanceManager.getInstance(context)
+                val startOdoKm = maint.status.value.totalOdometerKm
+                maint.addDistance(distKm)
+                val endOdoKm = maint.status.value.totalOdometerKm
+                Log.i(TAG, "Auto-updated ODO after trip: %.1f -> %.1f km (+%.2f km)".format(startOdoKm, endOdoKm, distKm))
                 val startPt = trackPoints.firstOrNull()?.let { it.lat to it.lng }
                     ?: rideStartFix?.let { it.latitude to it.longitude }
-                val endPt = trackPoints.lastOrNull()?.let { it.lat to it.lng }
-                    ?: lastLocation?.let { it.latitude to it.longitude }
+                // Last GPS fix first: trackPoints is capped and may stop short of where the ride ended
+                val endPt = lastLocation?.let { it.latitude to it.longitude }
+                    ?: trackPoints.lastOrNull()?.let { it.lat to it.lng }
                     ?: getBestQuickLocation()?.let { it.latitude to it.longitude }
                 val rideId = UUID.randomUUID().toString()
                 val ride = SavedRide(
@@ -305,6 +302,8 @@ class RideTrackerManager private constructor(private val context: Context) {
                     resolveRideLocationsAsync(rideId, startPt, endPt)
                 }
                 Log.i(TAG, "Saved ride: %.2f km, %ds, top %.0f km/h".format(distKm, durationSec, topSpeedKmh))
+            } else {
+                Log.i(TAG, "Discarded ride under %.1f km (%.2f km, %ds)".format(MIN_SAVE_DISTANCE_KM, distKm, durationSec))
             }
 
             rideStartFix = null
@@ -501,7 +500,14 @@ class RideTrackerManager private constructor(private val context: Context) {
             (prev != null && prev.distanceTo(loc) >= MIN_POINT_DISTANCE_M) ||
             (nowMs - lastPointSavedMs) >= MIN_POINT_INTERVAL_MS
 
-        if (shouldRecordPoint && trackPoints.size < MAX_POINTS_PER_RIDE) {
+        if (shouldRecordPoint) {
+            if (trackPoints.size >= MAX_POINTS_PER_RIDE) {
+                // ponytail: drop every other point when full so the track spans the whole ride;
+                // early points thin out on very long rides, store more points if replay needs it
+                val kept = trackPoints.filterIndexed { i, _ -> i % 2 == 0 }
+                trackPoints.clear()
+                trackPoints.addAll(kept)
+            }
             lastPointSavedMs = nowMs
             val offsetSec = ((nowMs - startElapsedMs) / 1000L).toInt().coerceAtLeast(0)
             trackPoints.add(
