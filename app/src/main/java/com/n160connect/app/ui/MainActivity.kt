@@ -590,6 +590,7 @@ class MainActivity : AppCompatActivity() {
         updateHardwareReadinessUi()
         updateTelephonyPermissionsUi()
         promptTripLocationOnce()
+        updateSetupChecklistUi()
         updateSmsRejectUi()
         updateBikeInfoDisplay()
         updateQuickNavButtons()
@@ -1314,10 +1315,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Notification Access & Maps TBT Troubleshooting
-        binding.tabCockpit.btnEnableNotificationAccess.setOnClickListener {
-            provideHapticFeedback()
-            openNotificationListenerSettings()
-        }
         binding.tabAccount.rowNotificationAccess.setOnClickListener {
             provideHapticFeedback()
             if (isNotificationAccessGranted()) {
@@ -3651,7 +3648,6 @@ class MainActivity : AppCompatActivity() {
     private fun updateNotificationAccessUi() {
         val granted = isNotificationAccessGranted()
         val diag = GoogleMapsNotificationListener.diagnostics.value
-        binding.tabCockpit.cardNotificationPermissionBanner.visibility = if (granted) View.GONE else View.VISIBLE
         binding.tabAccount.tvNotificationAccessStatus.text = when {
             !granted -> "Action Required (Tap to Enable)"
             diag.mapsActiveInShade -> "Active • Live Maps notification detected"
@@ -4447,6 +4443,99 @@ class MainActivity : AppCompatActivity() {
             showFeedback("Trip log needs Location set to \"Allow all the time\": Permissions > Location", isAlert = true)
             // Android stops showing the request after it is denied; the app's settings page always works
             startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private class SetupItem(val title: String, val why: String, val fix: () -> Unit)
+
+    /** Everything the user still has to allow or switch on for the app to work fully; refreshed on every resume. */
+    private fun missingSetupItems(): List<SetupItem> {
+        val items = mutableListOf<SetupItem>()
+        fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+        if (getMissingBlePermissions().isNotEmpty()) {
+            items += SetupItem("Nearby devices", "Needed to find and connect to the bike") {
+                permissionLauncher.launch(getMissingPermissions().toTypedArray())
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            items += SetupItem("Notifications", "Keeps the bike connection running in the background") {
+                permissionLauncher.launch(getMissingPermissions().toTypedArray())
+            }
+        }
+        val phoneMissing = getMissingTelephonyPermissions() - Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        if (phoneMissing.isNotEmpty()) {
+            items += SetupItem("Phone, contacts, SMS and location", "Caller names on the meter, call answer/reject, family SMS and trip GPS") {
+                requestTelephonyAndClusterPermissions()
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+            items += SetupItem("Location: Allow all the time", "Records trips while the phone is locked in your pocket") {
+                requestBackgroundLocationIfNeeded()
+            }
+        }
+        if (!isNotificationAccessGranted()) {
+            items += SetupItem("Notification access", "Google Maps arrows and WhatsApp alerts on the meter") {
+                openNotificationListenerSettings()
+            }
+        }
+        if (!isBatteryOptimizationIgnored()) {
+            items += SetupItem("Battery: Unrestricted", "Stops Android from closing the app during a ride") {
+                requestIgnoreBatteryOptimization()
+            }
+        }
+        if (!isLocationEnabled()) {
+            items += SetupItem("Location turned on", "The trip log and family SMS need GPS") {
+                try { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (_: Exception) {}
+            }
+        }
+        return items
+    }
+
+    private fun updateSetupChecklistUi() {
+        val items = missingSetupItems()
+        val card = binding.tabCockpit.cardSetupChecklist
+        card.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        if (items.isEmpty()) return
+        binding.tabCockpit.tvSetupChecklistTitle.text =
+            if (items.size == 1) "1 thing to allow for the app to run smoothly" else "${items.size} things to allow for the app to run smoothly"
+        val list = binding.tabCockpit.layoutSetupChecklistItems
+        list.removeAllViews()
+        val pad = (10 * resources.displayMetrics.density).toInt()
+        items.forEach { item ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, pad, 0, pad)
+                isClickable = true
+                isFocusable = true
+                val ta = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+                background = ta.getDrawable(0)
+                ta.recycle()
+                setOnClickListener {
+                    provideHapticFeedback()
+                    item.fix()
+                }
+            }
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(TextView(this).apply {
+                text = item.title
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            })
+            texts.addView(TextView(this).apply {
+                text = item.why
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            })
+            row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = "Allow"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.amber_accent))
+                setPadding(pad, 0, 0, 0)
+            })
+            list.addView(row)
         }
     }
 

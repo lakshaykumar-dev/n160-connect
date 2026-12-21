@@ -335,8 +335,7 @@ object CockpitThemeApplier {
         cockpit.tvBloodGroupBadge.setTextColor(theme.accentColor)
         cockpit.tvEditMedicalLink.setTextColor(theme.accentColor)
 
-        stylePrimaryFilledButton(cockpit.btnEnableNotificationAccess, theme)
-        cockpit.cardNotificationPermissionBanner.strokeColor = theme.cardBorderColor
+        cockpit.cardSetupChecklist.strokeColor = theme.cardBorderColor
 
         if (!isBleConnected) {
             stylePrimaryFilledButton(cockpit.btnScan, theme)

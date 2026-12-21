@@ -746,9 +746,9 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Notification Access Warning Banner (Visible only when Notification Access is Missing) -->
+        <!-- Setup checklist: one row per missing permission or setting; hidden when nothing is missing -->
         <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardNotificationPermissionBanner"
+            android:id="@+id/cardSetupChecklist"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp"
@@ -772,47 +772,29 @@
                     android:orientation="horizontal">
 
                     <ImageView
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
                         android:src="@drawable/ic_warning_amber"
                         app:tint="@color/amber_accent" />
 
-                    <LinearLayout
+                    <TextView
+                        android:id="@+id/tvSetupChecklistTitle"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="10dp"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Turn-by-Turn Interceptor Setup"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="N160 Connect needs Android Notification Access to mirror Google Maps, Waze &amp; Android Auto navigation arrows onto your bike cluster."
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:text="Setup needed"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnableNotificationAccess"
+                <LinearLayout
+                    android:id="@+id/layoutSetupChecklistItems"
                     android:layout_width="match_parent"
-                    android:layout_height="@dimen/btn_height_secondary"
-                    android:layout_marginTop="12dp"
-                    android:backgroundTint="@color/wine_red"
-                    android:text="Enable Notification Access in Settings"
-                    android:textColor="@color/on_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    app:cornerRadius="@dimen/btn_corner_radius" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
