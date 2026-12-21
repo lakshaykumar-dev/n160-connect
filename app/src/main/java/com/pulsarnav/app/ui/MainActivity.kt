@@ -292,6 +292,7 @@ class MainActivity : AppCompatActivity() {
     private val mainUiHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.pulsarnav.app.debug.DebugLogRepository.attachStore(java.io.File(filesDir, "debug_log.tsv"))
         appSettings = AppSettings.getInstance(this)
         // Enforce Light Theme (MILO Lavender) & Pulsar N160 profile
         if (appSettings.isDarkMode) {

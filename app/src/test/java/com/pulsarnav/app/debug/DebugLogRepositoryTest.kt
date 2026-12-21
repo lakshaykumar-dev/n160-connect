@@ -22,6 +22,21 @@ class DebugLogRepositoryTest {
     }
 
     @Test
+    fun `saved log line round-trips tabs, newlines and backslashes`() {
+        val entry = DebugLogEntry(
+            id = 0L,
+            timestampMs = 1_766_300_000_000L,
+            category = DebugCategory.ERROR,
+            tag = "BLE\tGATT",
+            summary = "Blocked Long Write\nmtu=23",
+            detail = "path C:\\x \\t literal"
+        )
+        val line = DebugLogRepository.encodeLine(entry)
+        assertFalse(line.contains('\n'))
+        assertEquals(entry, DebugLogRepository.decodeLine(line))
+    }
+
+    @Test
     fun `ring buffer enforces MAX_ENTRIES bound and tracks errors`() {
         val totalToAdd = DebugLogRepository.MAX_ENTRIES + 40
         for (i in 1..totalToAdd) {

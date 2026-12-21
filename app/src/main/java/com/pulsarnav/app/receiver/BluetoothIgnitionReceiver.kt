@@ -25,6 +25,7 @@ class BluetoothIgnitionReceiver : BroadcastReceiver() {
 
     @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent) {
+        com.pulsarnav.app.debug.DebugLogRepository.attachStore(java.io.File(context.filesDir, "debug_log.tsv"))
         val action = intent.action ?: return
         if (action != BluetoothDevice.ACTION_ACL_CONNECTED && action != BluetoothDevice.ACTION_ACL_DISCONNECTED) {
             return

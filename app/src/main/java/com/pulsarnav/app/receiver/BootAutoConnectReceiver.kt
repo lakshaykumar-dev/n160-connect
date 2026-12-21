@@ -23,6 +23,7 @@ class BootAutoConnectReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        com.pulsarnav.app.debug.DebugLogRepository.attachStore(java.io.File(context.filesDir, "debug_log.tsv"))
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
             return

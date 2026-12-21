@@ -229,6 +229,7 @@ class BikeBleForegroundService : Service {
 
     override fun onCreate() {
         super.onCreate()
+        com.pulsarnav.app.debug.DebugLogRepository.attachStore(java.io.File(filesDir, "debug_log.tsv"))
         activeInstance = this
         acquireWakeLock()
         try {

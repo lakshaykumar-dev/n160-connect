@@ -8,10 +8,12 @@ import com.pulsarnav.app.wifi.TftWifiProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 enum class DebugCategory(val badge: String) {
@@ -71,6 +73,95 @@ object DebugLogRepository {
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     }
 
+    // On-disk copy so the log survives the app being stopped or killed after a ride.
+    // Null under JVM tests (never attached), which keeps this object framework-free.
+    private var store: File? = null
+    private var storeLines = 0
+    private val storeIo = Executors.newSingleThreadExecutor()
+
+    /** Loads the saved log and starts saving new entries. Safe to call from every entry point. */
+    fun attachStore(file: File) {
+        synchronized(lock) {
+            if (store != null) return
+            store = file
+            val saved = runCatching { file.readLines() }.getOrDefault(emptyList())
+                .takeLast(MAX_ENTRIES)
+                .mapNotNull(::decodeLine)
+            // Saved history first, then anything logged in this process before attaching; renumber ids
+            val merged = (saved + buffer).takeLast(MAX_ENTRIES)
+                .mapIndexed { i, e -> e.copy(id = i + 1L) }
+            buffer.clear()
+            buffer.addAll(merged)
+            sequence.set(merged.size.toLong())
+            cachedErrorCount = merged.count { it.category == DebugCategory.ERROR }
+            _entries.value = merged
+            _totalCount.value = merged.size.toLong()
+            _errorCount.value = cachedErrorCount
+            rewriteStore(merged)
+        }
+    }
+
+    // Caller holds lock
+    private fun rewriteStore(entries: List<DebugLogEntry>) {
+        val file = store ?: return
+        storeLines = entries.size
+        val text = entries.joinToString("") { encodeLine(it) + "\n" }
+        storeIo.execute { runCatching { file.writeText(text) } }
+    }
+
+    // Caller holds lock
+    private fun persist(entry: DebugLogEntry) {
+        val file = store ?: return
+        if (storeLines >= MAX_ENTRIES * 2) {
+            // Compact: the buffer already holds the newest MAX_ENTRIES
+            rewriteStore(buffer.toList())
+            return
+        }
+        storeLines++
+        val line = encodeLine(entry) + "\n"
+        storeIo.execute { runCatching { file.appendText(line) } }
+    }
+
+    private fun escapeField(s: String): String =
+        s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "")
+
+    private fun unescapeField(s: String): String {
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                when (s[i + 1]) {
+                    't' -> out.append('\t')
+                    'n' -> out.append('\n')
+                    else -> out.append(s[i + 1])
+                }
+                i += 2
+            } else {
+                out.append(c)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    internal fun encodeLine(e: DebugLogEntry): String =
+        listOf(e.timestampMs.toString(), e.category.name, escapeField(e.tag), escapeField(e.summary), escapeField(e.detail))
+            .joinToString("\t")
+
+    internal fun decodeLine(line: String): DebugLogEntry? {
+        val p = line.split('\t')
+        if (p.size != 5) return null
+        return DebugLogEntry(
+            id = 0L,
+            timestampMs = p[0].toLongOrNull() ?: return null,
+            category = runCatching { DebugCategory.valueOf(p[1]) }.getOrNull() ?: return null,
+            tag = unescapeField(p[2]),
+            summary = unescapeField(p[3]),
+            detail = unescapeField(p[4])
+        )
+    }
+
     private val _entries = MutableStateFlow<List<DebugLogEntry>>(emptyList())
     val entries: StateFlow<List<DebugLogEntry>> = _entries.asStateFlow()
 
@@ -108,6 +199,7 @@ object DebugLogRepository {
                 }
             }
             buffer.addLast(entry)
+            persist(entry)
             if (entry.category == DebugCategory.ERROR) {
                 cachedErrorCount++
             }
@@ -240,6 +332,7 @@ object DebugLogRepository {
             _entries.value = emptyList()
             _totalCount.value = 0L
             _errorCount.value = 0
+            rewriteStore(emptyList())
         }
     }
 
