@@ -449,7 +449,10 @@ object OtcPacketBuilder {
             val bytes = clean.toByteArray(StandardCharsets.UTF_8)
             val len = bytes.size.coerceAtMost(30)
             System.arraycopy(bytes, 0, b, 21, len)
-            b[20] = len.toByte()
+            // As Ride Connect: length covers the previous name too, so its leftover characters are
+            // overwritten with zeros (e.g. number first, then the contact name)
+            b[20] = maxOf(len, legacyCallerOverwriteLen).coerceAtMost(30).toByte()
+            legacyCallerOverwriteLen = len
         } else {
             b[18] = 0
         }
@@ -754,6 +757,9 @@ object OtcPacketBuilder {
         val normalized = Normalizer.normalize(input, Normalizer.Form.NFD)
         return COMBINING_MARKS_REGEX.replace(normalized, "")
     }
+
+    /** Last caller-name length sent in the legacy 0210 frame (Ride Connect's stickyCallerOverwriteLen). */
+    private var legacyCallerOverwriteLen = 0
 
     private fun sanitizeAscii(input: String?, maxLength: Int): String {
         if (input.isNullOrBlank()) return ""

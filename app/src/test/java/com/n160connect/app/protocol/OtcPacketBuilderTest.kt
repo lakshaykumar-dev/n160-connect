@@ -181,6 +181,21 @@ class OtcPacketBuilderTest {
     }
 
     @Test
+    fun legacyCallerName_lengthCoversPreviousLongerText() {
+        val number = OtcPacketBuilder.buildGeneralPacketLegacy(
+            batteryPercent = 80, callState = CallState.INCOMING_CALL, callerName = "+919876543210"
+        )
+        assertEquals(13, number[20].toInt())
+        val name = OtcPacketBuilder.buildGeneralPacketLegacy(
+            batteryPercent = 80, callState = CallState.INCOMING_CALL, callerName = "Rasmalai"
+        )
+        // Name is 8 chars; length still 13 so the meter overwrites the number's last digits with zeros
+        assertEquals(13, name[20].toInt())
+        assertEquals("Rasmalai", String(name, 21, 8, Charsets.UTF_8))
+        assertEquals(0, name[29].toInt())
+    }
+
+    @Test
     fun legacyAlertAndMissedCall_matchRideConnectSizesWithoutTimestamp() {
         val alert = OtcPacketBuilder.buildWhatsAppAlertPacket("Charlie", legacy = true)
         assertEquals(OtcPacketBuilder.ALERT_LEGACY_SIZE, alert.size)
