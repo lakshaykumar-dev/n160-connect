@@ -176,7 +176,21 @@ class OtcPacketBuilderTest {
         assertEquals(4.toByte(), frame[5])
         assertEquals(1.toByte(), frame[6])
         assertEquals(3.toByte(), frame[13])
-        assertChecksumValid(frame, 54)
+        // Ride Connect phoneStatusNew() leaves byte 54 zero (no checksum)
+        assertEquals(0.toByte(), frame[54])
+    }
+
+    @Test
+    fun legacyAlertAndMissedCall_matchRideConnectSizesWithoutTimestamp() {
+        val alert = OtcPacketBuilder.buildWhatsAppAlertPacket("Charlie", legacy = true)
+        assertEquals(OtcPacketBuilder.ALERT_LEGACY_SIZE, alert.size)
+        assertEquals(7.toByte(), alert[1])
+        for (i in 9 until alert.size) assertEquals("zero at $i", 0, alert[i].toInt())
+
+        val missed = OtcPacketBuilder.buildMissedCallPacket("Mom", "9876543210", legacy = true)
+        assertEquals(OtcPacketBuilder.MISSED_CALL_LEGACY_SIZE, missed.size)
+        assertEquals(10.toByte(), missed[34])
+        for (i in 45 until missed.size) assertEquals("zero at $i", 0, missed[i].toInt())
     }
 
     @Test

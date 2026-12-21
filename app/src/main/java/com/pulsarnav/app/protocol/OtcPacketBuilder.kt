@@ -78,7 +78,9 @@ object OtcPacketBuilder {
     const val GENERAL_PACKET_SIZE = 89
     const val GENERAL_LEGACY_SIZE = 55
     const val ALERT_PACKET_SIZE = 44
+    const val ALERT_LEGACY_SIZE = 40
     const val MISSED_CALL_PACKET_SIZE = 63
+    const val MISSED_CALL_LEGACY_SIZE = 74
     const val MUSIC_INFO_PACKET_SIZE = 111
     const val FAV_CONTACTS_PACKET_SIZE = 151
     const val RECENT_CALLS_PACKET_SIZE = 151
@@ -298,10 +300,11 @@ object OtcPacketBuilder {
         b[0] = ((volumeLevel.coerceIn(0, 15) and 0x0F) or headsetBit or 0xC0).toByte()
 
         // [1] DND flag (bit 7) | Battery coarse bars 0..3 (bits 4-5) | Call state (bits 0-3)
+        // Ride Connect: BleFeatures.getBatteryLevel (0..4 at 20/40/60/80%) capped to 3 in NewGeneralPacketV2
         val batBars = when {
-            batteryPercent >= 75 -> 3
-            batteryPercent >= 50 -> 2
-            batteryPercent >= 25 -> 1
+            batteryPercent >= 60 -> 3
+            batteryPercent >= 40 -> 2
+            batteryPercent >= 20 -> 1
             else -> 0
         }
         val dndBit = if (isDndEnabled) 0x80 else 0
@@ -389,8 +392,17 @@ object OtcPacketBuilder {
         callRejectAck: Int = 0,
         callRejectSmsAck: Int = 0,
         missedCallCount: Int = 0,
-        missedCallGetAck: Int = 0
+        missedCallGetAck: Int = 0,
+        resumeSongAck: Int = 0,
+        pauseSongAck: Int = 0,
+        skipToNextAck: Int = 0,
+        skipToPrevAck: Int = 0,
+        stopSongAck: Int = 0,
+        launchMediaPlayerAck: Int = 0,
+        smsCount: Int = 0,
+        alertsGetAck: Int = 0
     ): ByteArray {
+        // Layout matches Ride Connect 1.11.110 utils.CallFrame.phoneStatusNew()
         val counter = nextHeartbeatByte()
         val b = ByteArray(GENERAL_LEGACY_SIZE)
 
@@ -413,8 +425,16 @@ object OtcPacketBuilder {
 
         b[5] = (callRejectAck and 0xFF).toByte()
         b[6] = (callRejectSmsAck and 0xFF).toByte()
+        b[7] = (resumeSongAck and 0xFF).toByte()
+        b[8] = (pauseSongAck and 0xFF).toByte()
+        b[9] = (skipToNextAck and 0xFF).toByte()
+        b[10] = (skipToPrevAck and 0xFF).toByte()
+        b[11] = (stopSongAck and 0xFF).toByte()
+        b[12] = (launchMediaPlayerAck and 0xFF).toByte()
         b[13] = (missedCallCount.coerceIn(0, 255)).toByte()
         b[14] = (missedCallGetAck and 0xFF).toByte()
+        b[15] = (smsCount and 0xFF).toByte()
+        b[16] = (alertsGetAck and 0xFF).toByte()
         b[17] = 0
 
         val hasCaller = (callState == CallState.INCOMING_CALL ||
@@ -435,13 +455,7 @@ object OtcPacketBuilder {
         }
 
         b[53] = counter
-
-        // [54] 8-bit checksum: sum(0..53) & 0xFF
-        var sum = 0
-        for (i in 0 until 54) {
-            sum = (sum + (b[i].toInt() and 0xFF)) and 0xFF
-        }
-        b[54] = sum.toByte()
+        // [54] stays 0: Ride Connect sends no checksum in the 55-byte frame
 
         return b
     }
@@ -451,13 +465,15 @@ object OtcPacketBuilder {
     // =========================================================================
 
     /**
-     * Builds 44-byte WhatsApp Alert Packet for characteristic 0410676e-...
+     * Builds the Alert Packet for characteristic 0410676e-...: 44 bytes with a timestamp (V2),
+     * or 40 bytes without one when [legacy] (Ride Connect utils.CallFrame.alertsFrame).
      */
     fun buildWhatsAppAlertPacket(
         senderName: String,
-        alertType: AlertType = AlertType.WHATSAPP
+        alertType: AlertType = AlertType.WHATSAPP,
+        legacy: Boolean = false
     ): ByteArray {
-        val packet = ByteArray(ALERT_PACKET_SIZE)
+        val packet = ByteArray(if (legacy) ALERT_LEGACY_SIZE else ALERT_PACKET_SIZE)
         packet[0] = alertType.value
 
         val cleanName = sanitizeAscii(senderName, MAX_NAME_LEN)
@@ -465,6 +481,7 @@ object OtcPacketBuilder {
         val nameLen = nameBytes.size.coerceAtMost(MAX_NAME_LEN)
         packet[1] = nameLen.toByte()
         System.arraycopy(nameBytes, 0, packet, 2, nameLen)
+        if (legacy) return packet
 
         val epochSec = System.currentTimeMillis() / 1000L
         packet[34] = ((epochSec shr 24) and 0xFF).toByte()
@@ -476,10 +493,11 @@ object OtcPacketBuilder {
     }
 
     /**
-     * Builds 63-byte Missed Call Packet for characteristic 0310676e-...
+     * Builds the Missed Call Packet for characteristic 0310676e-...: 63 bytes with a timestamp (V2),
+     * or 74 bytes without one when [legacy] (Ride Connect utils.CallFrame.missedCallFrame).
      */
-    fun buildMissedCallPacket(callerName: String, callerNumber: String): ByteArray {
-        val packet = ByteArray(MISSED_CALL_PACKET_SIZE)
+    fun buildMissedCallPacket(callerName: String, callerNumber: String, legacy: Boolean = false): ByteArray {
+        val packet = ByteArray(if (legacy) MISSED_CALL_LEGACY_SIZE else MISSED_CALL_PACKET_SIZE)
         packet[0] = 0x01
 
         val cleanName = sanitizeAscii(callerName, MAX_NAME_LEN)
@@ -493,6 +511,7 @@ object OtcPacketBuilder {
         val phoneLen = phoneBytes.size.coerceAtMost(MAX_PHONE_LEN)
         packet[34] = phoneLen.toByte()
         System.arraycopy(phoneBytes, 0, packet, 35, phoneLen)
+        if (legacy) return packet
 
         val epochSec = System.currentTimeMillis() / 1000L
         packet[53] = ((epochSec shr 24) and 0xFF).toByte()

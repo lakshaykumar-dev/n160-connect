@@ -110,7 +110,7 @@ class BajajBleManager private constructor(private val context: Context) {
         private const val MTU_CALLBACK_TIMEOUT_MS = 2500L
         private const val MAX_MTU_RETRIES = 2
         private const val MAX_CONSECUTIVE_AUTH_ERRORS = 3
-        private const val BOND_WAIT_TIMEOUT_MS = 12000L
+        private const val BOND_WAIT_TIMEOUT_MS = 30000L // room to tap "Pair" on Android's pairing prompt
 
         // Timeout-based auto-connect & Android 7+ scan throttle protection constants
         private const val AUTO_CONNECT_SCAN_DURATION_MS = 10000L  // 10s active scanning
@@ -189,7 +189,9 @@ class BajajBleManager private constructor(private val context: Context) {
     }
 
     private val connectTimeoutRunnable = Runnable {
-        if (_connectionState.value is BleConnectionState.Connecting && !isLinkReady && !userRequestedDisconnect) {
+        if (_connectionState.value is BleConnectionState.Connecting && !isLinkReady && !userRequestedDisconnect &&
+            !isWaitingForBondCompletion
+        ) {
             Log.w(TAG, "BLE connect watchdog expired (${CONNECT_TIMEOUT_MS}ms); resetting GATT and retrying")
             DebugLogRepository.error("BLE_WATCHDOG", "Connect handshake timed out after ${CONNECT_TIMEOUT_MS}ms")
             abortHandshakeAndReconnect("Connect timeout (${CONNECT_TIMEOUT_MS}ms)")
@@ -380,9 +382,8 @@ class BajajBleManager private constructor(private val context: Context) {
                             Log.w(TAG, "Bonding ended without pairing (BOND_NONE from $prevState)")
                             bleHandler.removeCallbacks(bondTimeoutRunnable)
                             isWaitingForBondCompletion = false
-                            if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) {
-                                fallbackToLegacyLcdProtocol("TFT bonding failed (BOND_NONE from $prevState)")
-                            }
+                            // TFT falls back to LCD; an LCD pairing that was refused continues unbonded
+                            fallbackToLegacyLcdProtocol("Bonding failed (BOND_NONE from $prevState)")
                         }
                     }
                 }
@@ -1160,6 +1161,13 @@ class BajajBleManager private constructor(private val context: Context) {
             }
         }
 
+        // Bonding is attempted before MTU negotiation, so a failed/timed-out bond may leave MTU at 23:
+        // negotiate first (onMtuChanged / mtuFallbackRunnable then activate the link)
+        val gatt = bluetoothGatt
+        if (!isLinkReady && gatt != null && negotiatedMtu <= BleProtocolSafety.DEFAULT_ATT_MTU) {
+            startMtuNegotiation(gatt, resetRetries = true)
+            return
+        }
         onLinkReady("fallback-to-lcd-legacy: $reason")
         if (isLinkReady) {
             dispatchGeneralPacketOnBle()
@@ -1407,6 +1415,26 @@ class BajajBleManager private constructor(private val context: Context) {
                     // Otherwise test the OLD code (legacy LCD handshake):
                     Log.i(TAG, "Discovered Bajaj GATT Services on $connectedDeviceName. Testing OLD_LCD_LEGACY protocol...")
                     activeProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY
+                    // Ride Connect only talks to a bonded cluster (BleService.onScanResult: createBond,
+                    // connect on BOND_BONDED), LCD included. Pair first; the bond receiver resumes with
+                    // MTU negotiation, and bondTimeoutRunnable falls back to the unbonded link.
+                    val bondState = try { gatt.device.bondState } catch (_: SecurityException) { BluetoothDevice.BOND_BONDED }
+                    if (bondState != BluetoothDevice.BOND_BONDED) {
+                        val started = bondState == BluetoothDevice.BOND_BONDING || try {
+                            gatt.device.createBond()
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                        if (started) {
+                            Log.i(TAG, "LCD cluster not bonded (bondState=$bondState): pairing before MTU, like Ride Connect")
+                            DebugLogRepository.bleEvent("LCD pairing started (bondState=$bondState)")
+                            ensureBondReceiverRegistered()
+                            isWaitingForBondCompletion = true
+                            bleHandler.removeCallbacks(bondTimeoutRunnable)
+                            bleHandler.postDelayed(bondTimeoutRunnable, BOND_WAIT_TIMEOUT_MS)
+                            return@runOnBle
+                        }
+                    }
                     startMtuNegotiation(gatt, resetRetries = true)
                 } else {
                     abortHandshakeAndReconnect("Bajaj Service UUID $OTC_SERVICE_UUID not found")
@@ -2151,7 +2179,7 @@ class BajajBleManager private constructor(private val context: Context) {
 
     fun sendMissedCall(callerName: String, callerNumber: String, missedCount: Int = currentMissedCount) = runOnBle {
         currentMissedCount = missedCount
-        val pkt = OtcPacketBuilder.buildMissedCallPacket(callerName, callerNumber)
+        val pkt = OtcPacketBuilder.buildMissedCallPacket(callerName, callerNumber, legacy = !useGeneralV2())
         _lastSentPacket.value = pkt
         missedCallCharacteristic?.let { target ->
             if (isLinkReady) enqueueWrite(target, pkt, priority = true)
@@ -2198,12 +2226,11 @@ class BajajBleManager private constructor(private val context: Context) {
 
     fun getConnectedClusterName(): String = connectedDeviceName
 
-    private fun dispatchGeneralPacketOnBle(allowInspectorPreviewWhenDisconnected: Boolean = false) {
-        if (!isLinkReady && !allowInspectorPreviewWhenDisconnected) {
-            return
-        }
-        val target = generalCharacteristic ?: return
-
+    /**
+     * Like Ride Connect's NewBtProtocolSelector: one choice drives 0210 General, 0310 Missed Call and
+     * 0410 Alerts together (V2 = 89/63/44 bytes, legacy = 55/74/40 bytes).
+     */
+    private fun useGeneralV2(): Boolean {
         val appSettings = com.pulsarnav.app.data.AppSettings.getInstance(context)
         val isTrueTftHardware = mediaInfoCharacteristic != null || playlistInfoCharacteristic != null ||
             favContactsCharacteristic != null || recentCallsCharacteristic != null
@@ -2219,9 +2246,16 @@ class BajajBleManager private constructor(private val context: Context) {
         val lcdRequestsV2 = !isTftResolved &&
             appSettings.isLcdUseGeneralV2Enabled &&
             BleProtocolSafety.maxSingleWritePayload(negotiatedMtu) >= OtcPacketBuilder.GENERAL_PACKET_SIZE
-        val useV2 = isTftResolved || lcdRequestsV2
+        return isTftResolved || lcdRequestsV2
+    }
 
-        val pkt = if (!useV2) {
+    private fun dispatchGeneralPacketOnBle(allowInspectorPreviewWhenDisconnected: Boolean = false) {
+        if (!isLinkReady && !allowInspectorPreviewWhenDisconnected) {
+            return
+        }
+        val target = generalCharacteristic ?: return
+
+        val pkt = if (!useGeneralV2()) {
             OtcPacketBuilder.buildGeneralPacketLegacy(
                 batteryPercent = currentBattery,
                 volumeLevel = currentVolume,
@@ -2231,7 +2265,15 @@ class BajajBleManager private constructor(private val context: Context) {
                 callRejectAck = callRejectAckCount,
                 callRejectSmsAck = callRejectSmsAckCount,
                 missedCallCount = currentMissedCount,
-                missedCallGetAck = missedCallGetAckCount
+                missedCallGetAck = missedCallGetAckCount,
+                resumeSongAck = resumeSongAckCount,
+                pauseSongAck = pauseSongAckCount,
+                skipToNextAck = skipToNextAckCount,
+                skipToPrevAck = skipToPrevAckCount,
+                stopSongAck = stopSongAckCount,
+                launchMediaPlayerAck = launchMediaPlayerAckCount,
+                smsCount = currentAlertCount,
+                alertsGetAck = alertGetAckCount
             )
         } else {
             OtcPacketBuilder.buildGeneralPacketV2(
@@ -2340,7 +2382,7 @@ class BajajBleManager private constructor(private val context: Context) {
                 _simulatedAlert.value = null
             }
         }, 6000L)
-        val pkt = OtcPacketBuilder.buildWhatsAppAlertPacket(senderName, alertType)
+        val pkt = OtcPacketBuilder.buildWhatsAppAlertPacket(senderName, alertType, legacy = !useGeneralV2())
         _lastSentPacket.value = pkt
         val target = alertsCharacteristic
         if (target != null && isLinkReady) {

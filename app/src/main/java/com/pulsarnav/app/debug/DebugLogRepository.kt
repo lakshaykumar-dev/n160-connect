@@ -462,7 +462,7 @@ object DebugLogRepository {
     fun inferCharacteristicShortId(bytes: ByteArray): String = when (bytes.size) {
         OtcPacketBuilder.TBT_PACKET_SIZE -> "0110"
         OtcPacketBuilder.GENERAL_PACKET_SIZE, OtcPacketBuilder.GENERAL_LEGACY_SIZE -> "0210"
-        OtcPacketBuilder.MISSED_CALL_PACKET_SIZE -> "0310"
+        OtcPacketBuilder.MISSED_CALL_PACKET_SIZE, OtcPacketBuilder.MISSED_CALL_LEGACY_SIZE -> "0310"
         OtcPacketBuilder.ALERT_PACKET_SIZE, 40 -> "0410"
         OtcPacketBuilder.PLAYLIST_PACKET_SIZE -> "0510"
         OtcPacketBuilder.MUSIC_INFO_PACKET_SIZE -> "0610"
