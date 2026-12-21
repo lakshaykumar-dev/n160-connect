@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             showFeedback("Some telephony/POI permissions remain disabled (${remaining.size} left)", isAlert = true)
         }
+        requestBackgroundLocationIfNeeded()
         bleManager.syncPhonebookAndCalls()
         bleManager.dispatchPlaylistInfoOnBle()
     }
@@ -4430,13 +4431,32 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ANSWER_PHONE_CALLS
         )
+        // Trip log: a service the bike connection starts in the background only gets GPS with "Allow all the time"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) required.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         return required.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
     }
 
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        updateTelephonyPermissionsUi()
+        if (!granted) showFeedback("Trip log needs Location set to \"Allow all the time\"", isAlert = true)
+    }
+
+    /** Must be asked on its own, after fine location: Android 11+ sends the user to Settings for it. */
+    private fun requestBackgroundLocationIfNeeded(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED) return false
+        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        return true
+    }
+
     private fun requestTelephonyAndClusterPermissions() {
-        val missing = getMissingTelephonyPermissions()
+        val missing = getMissingTelephonyPermissions() - Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        if (missing.isEmpty() && requestBackgroundLocationIfNeeded()) return
         if (missing.isEmpty()) {
             showFeedback("All Call Log, Contacts, Dialback, SMS & POI permissions granted")
             bleManager.syncPhonebookAndCalls()

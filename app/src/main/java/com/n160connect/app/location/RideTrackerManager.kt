@@ -98,6 +98,7 @@ class RideTrackerManager private constructor(private val context: Context) {
         private const val STOP_RADIUS_M = 50f                   // staying within this counts as not moving
         private const val STOP_ALERT_MIN_RIDE_M = 500.0         // only after the ride has really started
         private const val FAMILY_UPDATE_MIN_MOVE_M = 100.0      // 10-minute update only if moved this far since the last one
+        private const val MAX_PLAUSIBLE_SPEED_MPS = 70.0        // ~250 km/h; faster jumps between fixes are GPS glitches
 
         @Volatile
         private var INSTANCE: RideTrackerManager? = null
@@ -138,6 +139,7 @@ class RideTrackerManager private constructor(private val context: Context) {
     private var stopAnchorMs = 0L
     private var stopAlertSent = false
     private var lastPointSavedMs = 0L
+    private var fixCount = 0
     private val trackPoints = mutableListOf<RideTrackPoint>()
     private val geocodingInFlight = mutableSetOf<String>()
 
@@ -217,9 +219,13 @@ class RideTrackerManager private constructor(private val context: Context) {
             stopAnchor = null
             stopAlertSent = false
             lastPointSavedMs = 0L
+            fixCount = 0
             trackPoints.clear()
 
             registerSensorsAndGps()
+            tripLog("Trip started | gps=${locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true} " +
+                "fine=${granted(Manifest.permission.ACCESS_FINE_LOCATION)} " +
+                "allTheTime=${Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)}")
             _liveState.value = LiveRideState(isRiding = true, startTimeMs = startWallMs)
             mainHandler.removeCallbacks(tickRunnable)
             mainHandler.post(tickRunnable)
@@ -358,9 +364,12 @@ class RideTrackerManager private constructor(private val context: Context) {
                     resolveRideLocationsAsync(rideId, startPt, endPt)
                 }
                 Log.i(TAG, "Saved ride: %.2f km, %ds, top %.0f km/h".format(distKm, durationSec, topSpeedKmh))
+                tripLog("Trip saved: %.2f km, %d min, %d GPS fixes".format(distKm, durationSec / 60, fixCount))
                 sendFamilyLocationSms("finished riding (%.1f km)".format(distKm))
             } else {
                 Log.i(TAG, "Discarded ride under %.1f km (%.2f km, %ds)".format(MIN_SAVE_DISTANCE_KM, distKm, durationSec))
+                tripLog("Trip not saved: %.2f km is under %.1f km (%d min, %d GPS fixes)".format(
+                    distKm, MIN_SAVE_DISTANCE_KM, durationSec / 60, fixCount))
             }
 
             unregisterSensorsAndGps()
@@ -532,9 +541,13 @@ class RideTrackerManager private constructor(private val context: Context) {
         if (loc.hasAccuracy() && loc.accuracy > 80f) return
 
         val prev = lastLocation
+        fixCount++
         if (prev != null) {
             val deltaM = prev.distanceTo(loc)
-            if (deltaM in 1.5f..500f) {
+            val dtSec = (loc.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) / 1e9
+            // Judge a jump by its speed, not a fixed 500 m cap: with the screen off Android can space
+            // fixes a minute or more apart, and the old cap threw away every one of those gaps
+            if (deltaM >= 1.5f && dtSec > 0.0 && deltaM / dtSec <= MAX_PLAUSIBLE_SPEED_MPS) {
                 distanceMeters += deltaM.toDouble()
             }
         }
@@ -586,6 +599,12 @@ class RideTrackerManager private constructor(private val context: Context) {
             )
         }
     }
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun tripLog(summary: String) =
+        com.n160connect.app.debug.DebugLogRepository.log(com.n160connect.app.debug.DebugCategory.MAPS, "TRIP", summary)
 
     private fun registerSensorsAndGps() {
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
