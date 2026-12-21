@@ -55,7 +55,7 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/tvServiceHistoryAction"
-                        style="@style/Widget.PulsarNav.CardHeaderButton"
+                        style="@style/Widget.N160Connect.CardHeaderButton"
                         android:layout_width="wrap_content"
                         android:letterSpacing="0.02"
                         android:text="@string/action_records"

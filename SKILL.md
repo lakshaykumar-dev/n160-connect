@@ -1,17 +1,17 @@
 ---
-name: pulsarnav
-description: Architecture, BLE protocol, packet structures, UI design system, and contribution patterns for the PulsarNav open-source Android motorcycle companion app. Use when adding features, modifying BLE communication, enhancing navigation interception, or refactoring PulsarNav.
+name: n160-connect
+description: Architecture, BLE protocol, packet structures, UI design system, and contribution patterns for the N160 Connect open-source Android motorcycle companion app. Use when adding features, modifying BLE communication, enhancing navigation interception, or refactoring N160 Connect.
 ---
 
-# PulsarNav Engineering Guide
+# N160 Connect Engineering Guide
 
-PulsarNav is a privacy-first, zero-bloat, open-source Android companion app for Bajaj motorcycles equipped with Bluetooth LCD/LED digital consoles (Pulsar NS200, NS160, N250, F250, Dominar 400/250, Rouser) and OTC-based 5" TFT consoles (Pulsar NS400Z). It replaces the proprietary Bajaj Ride Connect app, giving riders clean Google Maps & Waze Turn-by-Turn navigation, handlebar media controls, trip tracking, and encrypted offline `.pnav` backups.
+N160 Connect is a privacy-first, zero-bloat, open-source Android companion app for Bajaj motorcycles equipped with Bluetooth LCD/LED digital consoles (Pulsar NS200, NS160, N250, F250, Dominar 400/250, Rouser) and OTC-based 5" TFT consoles (Pulsar NS400Z). It replaces the proprietary Bajaj Ride Connect app, giving riders clean Google Maps & Waze Turn-by-Turn navigation, handlebar media controls, trip tracking, and encrypted offline `.pnav` backups.
 
 ## Repository Architecture
 
 ```
 app/src/main/
-├── java/com/pulsarnav/app/
+├── java/com/n160connect/app/
 │   ├── ble/                # Bluetooth Low Energy lifecycle & safety guards
 │   │   ├── BajajBleManager.kt       # Dedicated GATT HandlerThread, BleConnectionState, FIFO/priority queue, MTU & TFT bonding
 │   │   └── BleProtocolSafety.kt     # MTU gates (>=114 V2/0610, >=154 0910/0b10, >=180 0510), TBT bounds, TFT bonding helpers
@@ -120,7 +120,7 @@ Subscribes via CCCD on `0a10...` (and falls back to `700ms` polling when notific
   - `missedCallGet` / `alertGet`: Re-pushes latest missed call (`0310`) or cached alert (`0410`) and bumps ACKs on `0210`.
   - `pagePlaylist` / `newPlaylistReq` / `selectPlaylistSongReq`: Streams 5-track queue/history slice (`0510`, 177B) or jumps to selected track (`skipToQueueItem` / step fallback).
 
-### 5. TFT Full-Screen Wi-Fi Mirroring & NAV_V2 (`com.pulsarnav.app.wifi`)
+### 5. TFT Full-Screen Wi-Fi Mirroring & NAV_V2 (`com.n160connect.app.wifi`)
 For Bajaj color TFT clusters (e.g., Pulsar NS400Z):
 - **SoftAP Association**: Connects via Android `WifiNetworkSpecifier` (or adopts an already-connected SoftAP Wi-Fi `Network` with gateway `192.168.4.1`) without calling `bindProcessToNetwork`, binding only mirror sockets via `network.bindSocket(...)` so cellular data routing remains functional. WPA2 passphrase can be derived automatically from the 17-char bike VIN or supplied manually.
 - **Control Channel (`TCP 5558`)**: 5-byte header `[type, group, cmd, lenHi, lenLo]` (max 2048B cluster payload). Handles `SCREEN_INFO`, `SCREEN_CONTROL`, `DATE_TIME` (12h `Calendar.HOUR`), `PHONE_NAME`, `MIRRORING_STATE`, `BIKE_INFO`, `TOUCH` (`800×480`), `HANDLEBAR_INPUT` (recenter bit `0x08`), `DOC_SIZE`/`MD5`/`DATA` (e.g. album art JPEG + glovebox image previews), `STOP_NAV` (stops BLE TBT stream), and full **`NAV_V2` (`0x07..0x0F`)** interactive menus via `TftNavV2Controller`:

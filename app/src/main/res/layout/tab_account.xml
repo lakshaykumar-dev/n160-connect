@@ -2484,12 +2484,12 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-        <!-- PulsarNav Labs: Cluster HUD Mirror & Simulator -->
+        <!-- N160 Connect Labs: Cluster HUD Mirror & Simulator -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:letterSpacing="0.06"
-            android:text="PULSARNAV LABS (TEST BENCHES)"
+            android:text="N160 CONNECT LABS (TEST BENCHES)"
             android:textColor="@color/text_tertiary"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -3041,7 +3041,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="PulsarNav Companion"
+                        android:text="N160 Connect Companion"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -3077,7 +3077,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="2dp"
-                    android:text="Legal Disclaimer:\nPulsarNav is an independent project and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', 'Dominar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
+                    android:text="Legal Disclaimer:\nN160 Connect is an independent project and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', 'Dominar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
                     android:textColor="@color/text_tertiary"
                     android:textSize="10sp" />
             </LinearLayout>

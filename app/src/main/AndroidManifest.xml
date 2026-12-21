@@ -79,13 +79,13 @@
         android:label="@string/app_name"
         android:roundIcon="@drawable/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PulsarNav">
+        android:theme="@style/Theme.N160Connect">
 
         <activity
             android:name=".ui.RideLogActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.PulsarNav" />
+            android:theme="@style/Theme.N160Connect" />
 
         <activity
             android:name=".ui.MainActivity"
@@ -100,10 +100,10 @@
 
             <!-- Samsung Modes & Routines and App Shortcuts Intents -->
             <intent-filter>
-                <action android:name="com.pulsarnav.action.NAV_HOME" />
-                <action android:name="com.pulsarnav.action.NAV_WORK" />
-                <action android:name="com.pulsarnav.action.FIND_BIKE" />
-                <action android:name="com.pulsarnav.action.LOG_REFUEL" />
+                <action android:name="com.n160connect.action.NAV_HOME" />
+                <action android:name="com.n160connect.action.NAV_WORK" />
+                <action android:name="com.n160connect.action.FIND_BIKE" />
+                <action android:name="com.n160connect.action.LOG_REFUEL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
@@ -139,8 +139,8 @@
                 <data android:pathPattern=".*\\.pnav\\.json" />
             </intent-filter>
 
-            <!-- Share from Google Maps or open geo: links directly into PulsarNav Live TFT Map + BLE TBT -->
-            <intent-filter android:label="Route on PulsarNav TFT">
+            <!-- Share from Google Maps or open geo: links directly into N160 Connect Live TFT Map + BLE TBT -->
+            <intent-filter android:label="Route on N160 Connect TFT">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -179,7 +179,7 @@
 
         <!-- Android Quick Settings (QS) Tile Service for 1-Tap Bike Casting -->
         <service
-            android:name=".service.PulsarNavTileService"
+            android:name=".service.N160ConnectTileService"
             android:icon="@drawable/ic_launcher"
             android:label="Bike TFT Cast"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"

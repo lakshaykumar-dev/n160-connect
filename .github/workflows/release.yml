@@ -83,8 +83,8 @@ jobs:
             RELEASE_TAG="${GITHUB_REF_NAME}"
             IS_PRERELEASE="false"
             PUBLISH_RELEASE="true"
-            RELEASE_TITLE="PulsarNav ${RELEASE_TAG}"
-            ASSET_BASE="PulsarNav-${RELEASE_TAG//\//-}"
+            RELEASE_TITLE="N160 Connect ${RELEASE_TAG}"
+            ASSET_BASE="N160-Connect-${RELEASE_TAG//\//-}"
             if [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
               echo "RELEASE_VERSION_NAME=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
             fi
@@ -118,15 +118,15 @@ jobs:
               echo "RELEASE_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
             fi
             RELEASE_TAG="v${NEXT_VERSION}"
-            RELEASE_TITLE="PulsarNav v${NEXT_VERSION}"
-            ASSET_BASE="PulsarNav-v${NEXT_VERSION}"
+            RELEASE_TITLE="N160 Connect v${NEXT_VERSION}"
+            ASSET_BASE="N160-Connect-v${NEXT_VERSION}"
           else
             PUBLISH_RELEASE="false"
             RELEASE_TAG=""
             IS_PRERELEASE="true"
             RELEASE_TITLE=""
             REF_CLEAN="${GITHUB_REF_NAME:-dev}"
-            ASSET_BASE="PulsarNav-${REF_CLEAN//\//-}"
+            ASSET_BASE="N160-Connect-${REF_CLEAN//\//-}"
           fi
 
           {
@@ -173,5 +173,5 @@ jobs:
         uses: actions/upload-artifact@v7
         if: "!startsWith(github.ref, 'refs/tags/')"
         with:
-          name: PulsarNav-APK
+          name: N160-Connect-APK
           path: release-artifacts/*

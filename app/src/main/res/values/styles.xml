@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Widget.PulsarNav.SectionHeader" parent="">
+    <style name="Widget.N160Connect.SectionHeader" parent="">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:letterSpacing">0.08</item>
@@ -9,7 +9,7 @@
         <item name="android:textStyle">bold</item>
     </style>
 
-    <style name="Widget.PulsarNav.Card" parent="">
+    <style name="Widget.N160Connect.Card" parent="">
         <item name="cardBackgroundColor">@color/surface_card</item>
         <item name="cardCornerRadius">@dimen/card_corner_radius</item>
         <item name="cardElevation">0dp</item>
@@ -17,7 +17,7 @@
         <item name="strokeWidth">@dimen/card_stroke_width</item>
     </style>
 
-    <style name="Widget.PulsarNav.CardHeaderButton" parent="Widget.Material3.Button.TonalButton">
+    <style name="Widget.N160Connect.CardHeaderButton" parent="Widget.Material3.Button.TonalButton">
         <item name="android:layout_height">@dimen/btn_height_card_header</item>
         <item name="android:insetTop">0dp</item>
         <item name="android:insetBottom">0dp</item>
@@ -33,7 +33,7 @@
         <item name="strokeWidth">@dimen/card_stroke_width</item>
     </style>
 
-    <style name="Widget.PulsarNav.PillBadge" parent="">
+    <style name="Widget.N160Connect.PillBadge" parent="">
         <item name="android:background">@drawable/pill_badge</item>
         <item name="android:paddingHorizontal">8dp</item>
         <item name="android:paddingVertical">4dp</item>
@@ -41,7 +41,7 @@
         <item name="android:textStyle">bold</item>
     </style>
 
-    <style name="Widget.PulsarNav.BottomSheetHandle" parent="">
+    <style name="Widget.N160Connect.BottomSheetHandle" parent="">
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">4dp</item>
         <item name="android:layout_gravity">center_horizontal</item>

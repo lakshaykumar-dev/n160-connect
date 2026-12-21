@@ -1,6 +1,6 @@
-# Contributing to PulsarNav
+# Contributing to N160 Connect
 
-PulsarNav is open for community contributions. Whether you ride a Pulsar NS200, N250, Dominar 400, or Rouser, your input and improvements are welcome.
+N160 Connect is open for community contributions. Whether you ride a Pulsar NS200, N250, Dominar 400, or Rouser, your input and improvements are welcome.
 
 To keep the project reliable and secure for riders, the `master` branch is protected. Only `@Az-har` reviews and merges into `master` on this repository. All contributions happen through forks and pull requests.
 
@@ -46,7 +46,7 @@ Push your branch to your GitHub fork:
 ```bash
 git push origin feature/your-feature-name
 ```
-Then go to the [PulsarNav GitHub Repository](https://github.com/Az-har/pulsarnav) and click **New Pull Request** comparing your branch to `master`.
+Then go to the [N160 Connect GitHub Repository](https://github.com/Az-har/pulsarnav) and click **New Pull Request** comparing your branch to `master`.
 
 Fill out the Pull Request template describing:
 - What changed
@@ -58,7 +58,7 @@ Fill out the Pull Request template describing:
 ## Guidelines for Contributors
 
 - **Preserve OTC Bluetooth Telematics Protocol**: The 48-byte Bluetooth Low Energy frame layout communicated to the bike's digital cluster must remain strictly backward-compatible.
-- **Offline-First & Privacy**: PulsarNav has zero analytics, zero external tracking, and zero cloud server dependencies. Keep it completely local.
+- **Offline-First & Privacy**: N160 Connect has zero analytics, zero external tracking, and zero cloud server dependencies. Keep it completely local.
 - **Tone & Style**: Keep code, comments, commit messages, and documentation simple, concise, and technical. Do not add emoji spam or AI marketing fluff.
 - **No Secrets**: Never commit private keystores, tokens, or personal identifiers. Configure `RELEASE_*` secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`) and `REQUIRE_PRIVATE_RELEASE_SIGNING=true` before distributing private releases; the fallback keystore in the repo is strictly for reproducible open-source CI builds.
 

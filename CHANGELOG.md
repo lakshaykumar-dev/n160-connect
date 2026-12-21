@@ -1,11 +1,21 @@
 # Changelog
 
-All notable changes to the PulsarNav project will be documented in this file.
+All notable changes to the N160 Connect project (formerly PulsarNav) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+
+## [1.5.0-dev] - 2026-12-21
+
+### Changed
+- Renamed PulsarNav to N160 Connect. New app ID `com.n160connect.app`, so it installs as a new app beside PulsarNav. Move your data with Account → Full Metrics Vault: back up in PulsarNav, restore in N160 Connect (`.pnav` backups and migration QR codes still work).
+- Background service keeps the CPU awake only while the meter is connected.
+
+### Added
+- Family location by SMS during rides (start, every 10 minutes, end).
+- Stop button on the background notification.
 
 ## [1.3.19] - 2026-11-27
 

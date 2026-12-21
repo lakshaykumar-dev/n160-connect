@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-    namespace = "com.pulsarnav.app"
+    namespace = "com.n160connect.app"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.pulsarnav.app"
+        applicationId = "com.n160connect.app"
         minSdk = 26
         targetSdk = 34
         val ciVersionCode = System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull()

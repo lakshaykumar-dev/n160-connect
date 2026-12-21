@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PulsarNav"
+rootProject.name = "N160Connect"
 include(":app")

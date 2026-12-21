@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an idea or enhancement for PulsarNav
+about: Suggest an idea or enhancement for N160 Connect
 title: "[FEATURE] "
 labels: enhancement
 assignees: nikhilmaity00

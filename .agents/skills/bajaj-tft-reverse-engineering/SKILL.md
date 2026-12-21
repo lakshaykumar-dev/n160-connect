@@ -1,11 +1,11 @@
 ---
 name: bajaj-tft-reverse-engineering
-description: Safe protocol discovery, packet analysis, and Android BLE/Wi-Fi architecture guidelines for adding support for Bajaj TFT instrument clusters (such as the Pulsar NS400Z 5-inch TFT) to PulsarNav. Use when inspecting new cluster GATT/Wi-Fi protocols, analyzing OEM companion APKs/HCI logs, adding BLE bonding or switchgear mappings, or designing Wi-Fi map mirroring without risking cluster bricking.
+description: Safe protocol discovery, packet analysis, and Android BLE/Wi-Fi architecture guidelines for adding support for Bajaj TFT instrument clusters (such as the Pulsar NS400Z 5-inch TFT) to N160 Connect. Use when inspecting new cluster GATT/Wi-Fi protocols, analyzing OEM companion APKs/HCI logs, adding BLE bonding or switchgear mappings, or designing Wi-Fi map mirroring without risking cluster bricking.
 ---
 
 # Bajaj TFT Cluster Reverse Engineering & Porting Guide
 
-Use this runbook when extending PulsarNav beyond monochrome OTC LCD consoles (`0010676e-...`) to newer color TFT motorcycle displays (e.g., Pulsar NS400Z TFT) that add BLE bonding, updated switchgear, digital document sync, and Wi-Fi map mirroring.
+Use this runbook when extending N160 Connect beyond monochrome OTC LCD consoles (`0010676e-...`) to newer color TFT motorcycle displays (e.g., Pulsar NS400Z TFT) that add BLE bonding, updated switchgear, digital document sync, and Wi-Fi map mirroring.
 
 ## 1. Cluster Safety & Anti-Brick Guardrails
 
@@ -37,12 +37,12 @@ Use headless inspection scripts under `research/scripts/` (e.g., `check_skus.js`
   4. Wi-Fi pairing & streaming flow: how BLE exchanges Wi-Fi SSID/PSK/Wi-Fi Direct (`WifiP2pManager` / `WifiNetworkSpecifier`) peer parameters and TCP/UDP/RTSP ports.
   5. Map mirroring payload format (e.g., H.264/HEVC `VirtualDisplay` frames, MJPEG/PNG bitmaps, or vector/tile navigation packets) and how screen-off Android navigation works.
 
-## 3. Phase 2 — Designing Dual LCD + TFT Support in PulsarNav
+## 3. Phase 2 — Designing Dual LCD + TFT Support in N160 Connect
 
 ### 1. Protocol Abstraction
 - Do **not** mix TFT-only logic into `OtcPacketBuilder` or hardcode a second monolithic path inside `BajajBleManager`:
   - Abstract cluster communication behind a transport/protocol strategy selected from discovered GATT services and `BikeModelProfile` (for example `"ns400z"` in `VehicleCatalog.kt` and `BIKE_NAME_PATTERNS` / `BleProtocolSafety` in `BajajBleManager.kt`).
-  - Keep pure packet encoders/decoders stateless in `com.pulsarnav.app.protocol` so they remain 100% JVM unit-testable without Android Context.
+  - Keep pure packet encoders/decoders stateless in `com.n160connect.app.protocol` so they remain 100% JVM unit-testable without Android Context.
 
 ### 2. Milestone Rollout
 1. **Milestone A — Core BLE Link & Telephony/TBT:**
@@ -51,14 +51,14 @@ Use headless inspection scripts under `research/scripts/` (e.g., `check_skus.js`
    - Arbitrate Android HFP/AVRCP vs. BLE switchgear so pressing handlebar buttons does not double-trigger actions or interfere with the TFT menu cube.
 2. **Milestone B — Wi-Fi Map Mirroring:**
    - Manage `WifiNetworkSpecifier` / `WifiP2pManager` cleanly inside a dedicated foreground transport manager (`CHANGE_WIFI_STATE`, `ACCESS_WIFI_STATE`, `NEARBY_WIFI_DEVICES` with proper manifest flags).
-   - Note: `GoogleMapsNotificationListener` only receives notification text and small maneuver bitmaps — it cannot mirror full Google Maps tiles while the phone screen is off. Supporting screen-off visual map mirroring requires either an embedded map/routing renderer (e.g., offline vector tiles + open routing engine or Navigation SDK) or `MediaProjection` when screen-on; gate any network/map dependencies transparently to preserve PulsarNav's offline-first posture.
+   - Note: `GoogleMapsNotificationListener` only receives notification text and small maneuver bitmaps — it cannot mirror full Google Maps tiles while the phone screen is off. Supporting screen-off visual map mirroring requires either an embedded map/routing renderer (e.g., offline vector tiles + open routing engine or Navigation SDK) or `MediaProjection` when screen-on; gate any network/map dependencies transparently to preserve N160 Connect's offline-first posture.
 3. **Milestone C — Document Storage Sync (Optional):**
    - Reuse bounded stream reading and validated formats matching exact cluster limits; never push unvalidated files.
 
 ## 4. Verification Before Hardware Testing
 
 Every protocol change must pass pure-JVM verification before testing on a motorcycle:
-1. Add unit tests under `app/src/test/java/com/pulsarnav/app/` covering packet byte layout, endianness, text truncation, checksums, and state-machine transitions.
+1. Add unit tests under `app/src/test/java/com/n160connect/app/` covering packet byte layout, endianness, text truncation, checksums, and state-machine transitions.
 2. Run Gradle verification:
    `./gradlew.bat --no-daemon testDebugUnitTest assembleRelease lintDebug --console=plain`
 3. Verify `minifyReleaseWithR8` keeps any new protocol models/enums in `app/proguard-rules.pro`.

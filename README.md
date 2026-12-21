@@ -1,4 +1,4 @@
-# PulsarNav
+# N160 Connect
 
 Turn-by-turn navigation bridge and companion app for compatible Bajaj motorcycles (OTC Engineering BLE & TFT clusters).
 
@@ -13,7 +13,7 @@ Turn-by-turn navigation bridge and companion app for compatible Bajaj motorcycle
 
 ## Quick Setup (LCD vs. TFT)
 
-On first launch (and anytime under **Account → My Bike → Setup**), PulsarNav asks for your bike model, region, preferred navigation app (**Google Maps** or **Waze**), and **Instrument Cluster Display** type:
+On first launch (and anytime under **Account → My Bike → Setup**), N160 Connect asks for your bike model, region, preferred navigation app (**Google Maps** or **Waze**), and **Instrument Cluster Display** type:
 
 - **Segmented LCD**: Shows BLE turn-by-turn navigation, call/WhatsApp/SMS alerts, fuel/service logs, and the BLE/roundabout simulator—while cleanly hiding all TFT-only Wi-Fi Live Map, Phonebook Sync, and 800×480 debugger cards.
 - **Color TFT**: Unlocks BLE telematics plus 800×480 Wi-Fi Live Map, Screen Cast, HUD Mirror, and Starred Contacts / Recent Calls sync.
@@ -107,7 +107,7 @@ Non-blocking top-bar status badges (**BT OFF**, **GPS OFF**, **PERMS**) alert yo
 
 ## Bluetooth LE Telematics Protocol (OTC Engineering)
 
-PulsarNav communicates with the cluster via custom 128-bit OTC Engineering UUIDs:
+N160 Connect communicates with the cluster via custom 128-bit OTC Engineering UUIDs:
 
 - **Service UUID**: `0010676e-6972-6565-6e69-676e4543544f`
 - **0110 TBT Navigation**: 48-byte turn-by-turn frame (`WRITE_NO_RESPONSE`)
@@ -175,7 +175,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md) for full
 
 ## Legal & Trademark Notice
 
-PulsarNav is an independent community open-source project and is **NOT** affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited, OTC Engineering, Google LLC, or Waze Mobile.
+N160 Connect is an independent community open-source project and is **NOT** affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited, OTC Engineering, Google LLC, or Waze Mobile.
 
 "Bajaj", "Pulsar", "Dominar", and "Rouser" are registered trademarks of Bajaj Auto Limited. "Google Maps" and "Android" are registered trademarks of Google LLC. All trademarks and brand names are used strictly for descriptive hardware compatibility purposes under nominative fair use. Clean-room implemented with zero proprietary code or assets from OEM applications.
 

@@ -52,7 +52,7 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnRecalibrateCluster"
-                        style="@style/Widget.PulsarNav.CardHeaderButton"
+                        style="@style/Widget.N160Connect.CardHeaderButton"
                         android:layout_width="wrap_content"
                         android:letterSpacing="0.02"
                         android:text="@string/action_recalibrate"
@@ -681,7 +681,7 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnConfigureTftWifi"
-                        style="@style/Widget.PulsarNav.CardHeaderButton"
+                        style="@style/Widget.N160Connect.CardHeaderButton"
                         android:layout_width="wrap_content"
                         android:text="@string/action_config"
                         android:textColor="@color/text_secondary" />
@@ -796,7 +796,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="PulsarNav needs Android Notification Access to mirror Google Maps, Waze &amp; Android Auto navigation arrows onto your bike cluster."
+                            android:text="N160 Connect needs Android Notification Access to mirror Google Maps, Waze &amp; Android Auto navigation arrows onto your bike cluster."
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>

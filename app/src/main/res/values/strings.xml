@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">PulsarNav</string>
+    <string name="app_name">N160 Connect</string>
     <string name="service_notification_listener">Pulsar Google Maps Bridge</string>
 
     <!-- App Shortcuts & Samsung Routines -->
@@ -47,7 +47,7 @@
     <string name="btn_hud_mirror">HUD Mirror\n(Screen Off)</string>
     <string name="btn_cast_maps">Cast Maps\n(Google Maps)</string>
     <string name="title_nav_interceptor_setup">Turn-by-Turn Interceptor Setup</string>
-    <string name="desc_nav_interceptor_setup">PulsarNav needs Notification Access to mirror Google Maps, Waze, and Android Auto turns to your cluster.</string>
+    <string name="desc_nav_interceptor_setup">N160 Connect needs Notification Access to mirror Google Maps, Waze, and Android Auto turns to your cluster.</string>
     <string name="btn_enable_notification_access">Enable Notification Access</string>
     <string name="search_destinations_hint">Find places, routes, fuel stations</string>
     <string name="section_emergency_medical">EMERGENCY &amp; MEDICAL</string>
@@ -97,7 +97,7 @@
     <string name="section_default_nav_app">DEFAULT NAVIGATION APP</string>
     <string name="section_feature_toggles">FEATURE TOGGLES</string>
     <string name="section_quick_nav_destinations">QUICK-NAV DESTINATIONS</string>
-    <string name="section_pulsarnav_labs">PULSARNAV LABS (TEST BENCHES)</string>
+    <string name="section_n160connect_labs">N160 CONNECT LABS (TEST BENCHES)</string>
     <string name="section_about">ABOUT</string>
 
     <!-- Labs & Bottom Sheets -->

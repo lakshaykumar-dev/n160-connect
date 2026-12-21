@@ -6,7 +6,7 @@
 -keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,*Annotation*
 -renamesourcefileattribute SourceFile
 
--keep class com.pulsarnav.app.BuildConfig { *; }
+-keep class com.n160connect.app.BuildConfig { *; }
 
 -keepclassmembers class * {
     @androidx.annotation.Keep <fields>;

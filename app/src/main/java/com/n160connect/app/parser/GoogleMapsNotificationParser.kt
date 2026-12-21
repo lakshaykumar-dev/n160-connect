@@ -1,0 +1,487 @@
+package com.n160connect.app.parser
+
+import com.n160connect.app.model.Maneuver
+import com.n160connect.app.protocol.OtcPacketBuilder
+import java.util.Calendar
+import java.util.regex.Pattern
+
+data class ParsedNavigationStep(
+    val maneuver: Maneuver,
+    val distanceMeters: Int,
+    val totalDistanceMeters: Int,
+    val streetName: String,
+    val rawDistanceText: String,
+    val etaHour: Int,
+    val etaMinute: Int,
+    val etaIsAm: Boolean,
+    val roundaboutExit: Int = 0
+)
+
+object GoogleMapsNotificationParser {
+
+    private val DIST_REGEX = Pattern.compile("(?i)(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(km|mi|ft|yd|m)\\b")
+    private val CLOCK_REGEX = Pattern.compile("(\\d{1,2}):(\\d{2})(?:\\s*([ap]m))?", Pattern.CASE_INSENSITIVE)
+    private val ETA_MIN_REGEX = Pattern.compile("(\\d+)\\s*min", Pattern.CASE_INSENSITIVE)
+    private val ETA_HR_REGEX = Pattern.compile("(\\d+)\\s*(?:hr|hour)", Pattern.CASE_INSENSITIVE)
+    private val STREET_META_ONLY_REGEX = Regex("(?i)^(?:\\d+(?:[.,]\\d+)?\\s*(?:km|mi|ft|yd|m|min|hr|hours?)|\\d{1,2}:\\d{2}\\s*(?:[ap]m)?|[\\s·•|,()\\-])+$")
+    private val ROUNDABOUT_LEFT_REGEX = Regex("(?i)\\b(?:turn\\s+left|keep\\s+left|bear\\s+left|exit\\s+left|left)\\b")
+    private val ROUNDABOUT_EXIT_HINT_REGEX = Regex("(?i)\\b(?:take\\s+the\\s+exit|exit\\s+(?:onto|towards?|at|now)|leave\\s+(?:the\\s+)?(?:roundabout|rotary|traffic\\s+circle))\\b")
+    private const val MAX_STREET_LEN = 31
+
+    /** Matches OEM Bajaj TbtNavFrame.GOOGLE_DESTINATION_REACHED_THRESHOLD_METERS (80m). */
+    const val DESTINATION_REACHED_THRESHOLD_METERS = 80
+
+    /**
+     * Stateful roundabout tracker that retains the active roundabout exit (1..7) and direction
+     * while the rider is inside the roundabout (when Google Maps transitions to "Take the exit"
+     * / "Exit onto ..." without repeating the ordinal exit number).
+     */
+    class RoundaboutStateTracker {
+        private var lastExit: Int = 0
+        private var lastManeuver: Maneuver? = null
+
+        @Synchronized
+        fun reset() {
+            lastExit = 0
+            lastManeuver = null
+        }
+
+        @Synchronized
+        fun apply(
+            step: ParsedNavigationStep,
+            instructionText: String
+        ): ParsedNavigationStep {
+            val isRoundaboutManeuver = step.maneuver == Maneuver.ROUNDABOUT_LEFT ||
+                    step.maneuver == Maneuver.ROUNDABOUT_RIGHT
+            val lower = instructionText.lowercase()
+            val isRoundaboutExitHint = ROUNDABOUT_EXIT_HINT_REGEX.containsMatchIn(lower) ||
+                    lower.contains("roundabout") || lower.contains("rotary") || lower.contains("traffic circle")
+
+            if (isRoundaboutManeuver) {
+                val resolvedExit = if (step.roundaboutExit in 1..8) {
+                    lastExit = step.roundaboutExit
+                    step.roundaboutExit
+                } else if (lastExit in 1..8) {
+                    lastExit
+                } else {
+                    0
+                }
+                val hasExplicitTurnSide = ROUNDABOUT_LEFT_REGEX.containsMatchIn(lower) || lower.contains("right")
+                val resolvedManeuver = if (step.roundaboutExit == 0 && !hasExplicitTurnSide && lastManeuver != null) {
+                    lastManeuver!!
+                } else {
+                    step.maneuver
+                }
+                lastManeuver = resolvedManeuver
+                return if (resolvedExit != step.roundaboutExit || resolvedManeuver != step.maneuver) {
+                    step.copy(maneuver = resolvedManeuver, roundaboutExit = resolvedExit)
+                } else {
+                    step
+                }
+            }
+
+            // Inside roundabout when text collapses to "Take the exit" / "Exit onto ..." with generic STRAIGHT
+            if (lastExit in 1..8 &&
+                step.maneuver == Maneuver.STRAIGHT &&
+                isRoundaboutExitHint
+            ) {
+                val stickyManeuver = lastManeuver ?: Maneuver.ROUNDABOUT_RIGHT
+                return step.copy(maneuver = stickyManeuver, roundaboutExit = lastExit)
+            }
+
+            reset()
+            return step
+        }
+    }
+
+    fun parse(
+        title: String?,
+        text: String?,
+        subtext: String?,
+        primaryInfo: String? = null,
+        secondaryInfo: String? = null,
+        progressMax: Int = -1,
+        iconObj: Any? = null
+    ): ParsedNavigationStep? {
+        val sTitle = title?.trim().orEmpty()
+        val sText = text?.trim().orEmpty()
+        val sSubtext = subtext?.trim().orEmpty()
+        val sPrimaryInfo = primaryInfo?.trim().orEmpty()
+        val sSecondaryInfo = secondaryInfo?.trim().orEmpty()
+
+        if (sTitle.isBlank() && sText.isBlank() && sSubtext.isBlank() && sPrimaryInfo.isBlank() && sSecondaryInfo.isBlank()) {
+            return null
+        }
+        if (sTitle.isEmpty() && sSubtext.isEmpty() && sText.contains("rerout", ignoreCase = true)) {
+            return null // Rerouting
+        }
+
+        // 1. Step Distance (check ongoing activity primaryInfo first, then title, then text)
+        var parsedStepDist = parseDistanceMeters(sPrimaryInfo)
+        if (parsedStepDist < 0) {
+            parsedStepDist = parseDistanceMeters(sTitle)
+        }
+        if (parsedStepDist < 0) {
+            parsedStepDist = parseDistanceMeters(sText)
+        }
+        val stepDist = parsedStepDist.coerceAtLeast(0)
+
+        // 2. Total Trip Distance (prioritize subtext/secondaryInfo over misleading progressMax)
+        var totalDist = parseDistanceMeters(sSubtext)
+        if (totalDist < 0) {
+            totalDist = parseDistanceMeters(sSecondaryInfo)
+        }
+        if (totalDist < 0 && progressMax > 1000) {
+            totalDist = progressMax
+        }
+        if (totalDist < 0) {
+            totalDist = stepDist
+        }
+
+        // 3. Maneuver Classification & Roundabout Exit Detection
+        // Prefer primary instruction/title first so road names in secondary fields do not spoof directions.
+        val headerContent = listOf(sPrimaryInfo, sTitle).filter { it.isNotBlank() }.joinToString(" ").lowercase()
+        val instructionContent = listOf(sPrimaryInfo, sTitle, sText).filter { it.isNotBlank() }.joinToString(" ").lowercase()
+        val textResult = classifyFromText(headerContent, parsedStepDist)
+            ?: classifyFromText(sText.lowercase(), parsedStepDist)
+            ?: classifyFromText(instructionContent, parsedStepDist)
+        var classifiedManeuver = textResult?.maneuver
+        var roundaboutExit = textResult?.roundaboutExit ?: 0
+        if (classifiedManeuver == Maneuver.ROUNDABOUT_LEFT || classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT) {
+            if (roundaboutExit == 0) {
+                roundaboutExit = parseRoundaboutExit(instructionContent, requireRoundaboutKeyword = false)
+            }
+            if (classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT &&
+                ROUNDABOUT_LEFT_REGEX.containsMatchIn(instructionContent)
+            ) {
+                classifiedManeuver = Maneuver.ROUNDABOUT_LEFT
+            }
+        }
+
+        if (iconObj != null && (classifiedManeuver == null ||
+                    classifiedManeuver == Maneuver.ROUNDABOUT_LEFT ||
+                    classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT)
+        ) {
+            val match = ManeuverMatcher.match(iconObj)
+            if (match != null && match.score >= 0.60) {
+                if (classifiedManeuver == null) {
+                    classifiedManeuver = if (match.maneuver == Maneuver.DESTINATION_REACHED &&
+                        parsedStepDist > DESTINATION_REACHED_THRESHOLD_METERS
+                    ) {
+                        destinationApproachManeuver(instructionContent)
+                    } else {
+                        match.maneuver
+                    }
+                    if (classifiedManeuver == Maneuver.ROUNDABOUT_LEFT || classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT) {
+                        roundaboutExit = parseRoundaboutExit(instructionContent, requireRoundaboutKeyword = false)
+                    }
+                } else if ((match.maneuver == Maneuver.ROUNDABOUT_LEFT || match.maneuver == Maneuver.ROUNDABOUT_RIGHT) &&
+                    !ROUNDABOUT_LEFT_REGEX.containsMatchIn(instructionContent) &&
+                    !instructionContent.contains("right")
+                ) {
+                    classifiedManeuver = match.maneuver
+                }
+            }
+        }
+        val rawFinalManeuver = classifiedManeuver ?: Maneuver.STRAIGHT
+        val finalManeuver = if (rawFinalManeuver == Maneuver.DESTINATION_REACHED &&
+            parsedStepDist > DESTINATION_REACHED_THRESHOLD_METERS
+        ) {
+            destinationApproachManeuver(instructionContent)
+        } else {
+            rawFinalManeuver
+        }
+
+        // 4. Street / Road Name (avoid ETA-only secondaryInfo replacing road name)
+        val cleanStreet = if (sSecondaryInfo.isNotBlank() && !STREET_META_ONLY_REGEX.matches(sSecondaryInfo)) {
+            cleanStreetName(sSecondaryInfo, "")
+        } else {
+            cleanStreetName(sText, sTitle)
+        }
+
+        // 5. ETA Time / Clock
+        val etaSources = listOf(sSubtext, sSecondaryInfo, sText)
+        val clock = etaSources.firstNotNullOfOrNull { parseEtaClock(it) }
+        val etaHour: Int
+        val etaMinute: Int
+        val etaIsAm: Boolean
+
+        if (clock != null) {
+            etaHour = clock.hour
+            etaMinute = clock.minute
+            etaIsAm = clock.isAm
+        } else {
+            val cal = Calendar.getInstance()
+            val totalSeconds = etaSources.firstOrNull { parseEtaSeconds(it) > 0 }?.let { parseEtaSeconds(it) } ?: -1
+            if (totalSeconds > 0) {
+                cal.add(Calendar.SECOND, totalSeconds)
+            }
+            etaIsAm = (cal.get(Calendar.AM_PM) == Calendar.AM)
+            var h = cal.get(Calendar.HOUR)
+            if (h == 0) h = 12
+            etaHour = h
+            etaMinute = cal.get(Calendar.MINUTE)
+        }
+
+        val rawDist = when {
+            sPrimaryInfo.isNotBlank() -> sPrimaryInfo
+            DIST_REGEX.matcher(sTitle).find() -> sTitle
+            DIST_REGEX.matcher(sText).find() -> sText
+            else -> "${stepDist} m"
+        }
+
+        return ParsedNavigationStep(
+            maneuver = finalManeuver,
+            distanceMeters = stepDist,
+            totalDistanceMeters = totalDist,
+            streetName = cleanStreet,
+            rawDistanceText = rawDist,
+            etaHour = etaHour,
+            etaMinute = etaMinute,
+            etaIsAm = etaIsAm,
+            roundaboutExit = roundaboutExit
+        )
+    }
+
+    private data class ManeuverResult(val maneuver: Maneuver, val roundaboutExit: Int = 0)
+
+    private val ROUNDABOUT_EXIT_REGEX = Pattern.compile(
+        "(?i)(?:take\\s+(?:the\\s+)?)?(\\d+)(?:st|nd|rd|th)?\\s+exit|(?:take\\s+)?exit\\s+(\\d+)|roundabout.*exit\\s*(\\d+)|leave.*roundabout.*(\\d+)",
+        Pattern.CASE_INSENSITIVE
+    )
+    private val ROUNDABOUT_ORDINAL_EXIT_REGEX = Regex(
+        "(?i)\\b(?:take\\s+(?:the\\s+)?)?(?:1st|2nd|3rd|[4-8]th|first|second|third|fourth|fifth|sixth|seventh|eighth)\\s+exit\\b"
+    )
+
+    fun parseRoundaboutExit(text: String, requireRoundaboutKeyword: Boolean = true): Int {
+        val s = text.lowercase()
+        val hasRoundaboutKeyword = s.contains("roundabout") || s.contains("rotary") || s.contains("traffic circle")
+        if (requireRoundaboutKeyword && !hasRoundaboutKeyword && !ROUNDABOUT_ORDINAL_EXIT_REGEX.containsMatchIn(s)) {
+            return 0
+        }
+
+        val m = ROUNDABOUT_EXIT_REGEX.matcher(s)
+        if (m.find()) {
+            val numStr = m.group(1) ?: m.group(2) ?: m.group(3) ?: (if (m.groupCount() >= 4) m.group(4) else null)
+            val num = numStr?.toIntOrNull()
+            if (num != null && num in 1..8) return num
+        }
+
+        return when {
+            s.contains("1st exit") || s.contains("first exit") -> 1
+            s.contains("2nd exit") || s.contains("second exit") -> 2
+            s.contains("3rd exit") || s.contains("third exit") -> 3
+            s.contains("4th exit") || s.contains("fourth exit") -> 4
+            s.contains("5th exit") || s.contains("fifth exit") -> 5
+            s.contains("6th exit") || s.contains("sixth exit") -> 6
+            s.contains("7th exit") || s.contains("seventh exit") -> 7
+            s.contains("8th exit") || s.contains("eighth exit") -> 8
+            else -> 0 // Return 0 when exit is not explicitly stated — never assume or misguide the rider with Exit 1!
+        }
+    }
+
+    private fun destinationApproachManeuver(instruction: String): Maneuver {
+        val lower = instruction.lowercase()
+        return when {
+            lower.contains("right") -> Maneuver.TURN_SLIGHT_RIGHT
+            lower.contains("left") -> Maneuver.TURN_SLIGHT_LEFT
+            else -> Maneuver.STRAIGHT
+        }
+    }
+
+    private fun classifyFromText(s: String, distanceMeters: Int): ManeuverResult? {
+        if (s.isEmpty()) return null
+
+        // 1. Arrival detection gated by 80m threshold (matching OEM TbtNavFrame):
+        // Show final-approach arrow & distance until genuinely within <= 80m of destination.
+        val isArrivedPhrase = s.contains("you have arrived") ||
+                s.contains("you've arrived") ||
+                s.contains("arrived at destination") ||
+                s.contains("welcome to your destination") ||
+                s.contains("has arrived")
+
+        val hasTurnKeyword = s.contains("turn left") || s.contains("turn right") ||
+                s.contains("keep left") || s.contains("keep right") ||
+                s.contains("slight") || s.contains("sharp") ||
+                s.contains("fork") || s.contains("ramp") ||
+                s.contains("roundabout") || s.contains("rotary") ||
+                s.contains("traffic circle") || ROUNDABOUT_ORDINAL_EXIT_REGEX.containsMatchIn(s) ||
+                s.contains("u-turn") || s.contains("uturn")
+
+        val isDestinationPhrase = s == "destination" || s.contains("your destination") ||
+                s.contains("arrived") || s.contains("reached")
+
+        val withinArrivalDistance = distanceMeters in 0..DESTINATION_REACHED_THRESHOLD_METERS
+        val exceededArrivalDistance = distanceMeters > DESTINATION_REACHED_THRESHOLD_METERS
+
+        if ((isArrivedPhrase && !exceededArrivalDistance) ||
+            (isDestinationPhrase && !hasTurnKeyword && withinArrivalDistance)
+        ) {
+            return ManeuverResult(Maneuver.DESTINATION_REACHED, 0)
+        }
+        if (isDestinationPhrase && !hasTurnKeyword && exceededArrivalDistance) {
+            return ManeuverResult(destinationApproachManeuver(s), 0)
+        }
+
+        // 2. Roundabout / Rotary / Ordinal Exit (e.g. "Take the 2nd exit") with exit number extraction
+        val isRoundabout = s.contains("roundabout") ||
+                s.contains("rotary") ||
+                s.contains("at the roundabout") ||
+                s.contains("traffic circle") ||
+                ROUNDABOUT_ORDINAL_EXIT_REGEX.containsMatchIn(s)
+        if (isRoundabout) {
+            val exit = parseRoundaboutExit(s, requireRoundaboutKeyword = false)
+            val m = if (ROUNDABOUT_LEFT_REGEX.containsMatchIn(s)) Maneuver.ROUNDABOUT_LEFT else Maneuver.ROUNDABOUT_RIGHT
+            return ManeuverResult(m, exit)
+        }
+
+        val hasDirection = s.contains("turn left") || s.contains("turn right") ||
+                s.contains("left onto") || s.contains("right onto") ||
+                s.contains("keep left") || s.contains("keep right") ||
+                s.contains("slight") || s.contains("sharp") ||
+                s.contains("fork") || s.contains("merge") ||
+                s.contains("u-turn") || s.contains("uturn") ||
+                s.contains("ramp") || s.contains("head north") ||
+                s.contains("head south") || s.contains("head east") ||
+                s.contains("head west") || s.contains("head toward") ||
+                s.contains("continue straight") || s.contains("continue onto") ||
+                s.contains("stay on") ||
+                // Waze patterns
+                s.contains("exit left") || s.contains("exit right") ||
+                s.contains("take the") ||
+                s.contains("in left") || s.contains("in right")
+
+        if (!hasDirection) return null
+
+        val m = when {
+            s.contains("u-turn") || s.contains("uturn") -> {
+                if (s.contains("right")) Maneuver.U_TURN_RIGHT else Maneuver.U_TURN_LEFT
+            }
+            s.contains("sharp left") -> Maneuver.TURN_SHARP_LEFT
+            s.contains("sharp right") -> Maneuver.TURN_SHARP_RIGHT
+            s.contains("slight left") || s.contains("bear left") -> Maneuver.TURN_SLIGHT_LEFT
+            s.contains("slight right") || s.contains("bear right") -> Maneuver.TURN_SLIGHT_RIGHT
+            s.contains("keep left") -> Maneuver.KEEP_LEFT
+            s.contains("keep right") -> Maneuver.KEEP_RIGHT
+            s.contains("fork") && s.contains("left") -> Maneuver.FORK_LEFT
+            s.contains("fork") && s.contains("right") -> Maneuver.FORK_RIGHT
+            s.contains("exit left") || (s.contains("ramp") && s.contains("left")) -> Maneuver.RAMP_LEFT
+            s.contains("exit right") || (s.contains("ramp") && s.contains("right")) -> Maneuver.RAMP_RIGHT
+            s.contains("turn left") || s.contains("left onto") || s.contains("take a left") ||
+                    s.contains("in left") -> Maneuver.TURN_LEFT
+            s.contains("turn right") || s.contains("right onto") || s.contains("take a right") ||
+                    s.contains("in right") -> Maneuver.TURN_RIGHT
+            s.contains("head north") || s.contains("head south") || s.contains("head east") ||
+                    s.contains("head west") || s.contains("head toward") ||
+                    s.contains("continue straight") || s.contains("continue onto") ||
+                    s.contains("stay on") -> Maneuver.STRAIGHT
+            s.contains("merge") -> Maneuver.MERGE
+            else -> null
+        }
+
+        if (m != null) {
+            return ManeuverResult(m, 0)
+        }
+
+        if (s.contains("destination") && !hasTurnKeyword) {
+            return ManeuverResult(destinationApproachManeuver(s), 0)
+        }
+
+        return null
+    }
+
+    private fun parseDistanceMeters(s: String): Int {
+        if (s.isEmpty()) return -1
+        val m = DIST_REGEX.matcher(s)
+        if (!m.find()) return -1
+
+        val rawNum = m.group(1) ?: return -1
+        val numStr = if (rawNum.matches(Regex("\\d{1,3}(,\\d{3})+(?:\\.\\d+)?"))) {
+            rawNum.replace(",", "")
+        } else {
+            rawNum.replace(',', '.')
+        }
+        val num = numStr.toDoubleOrNull() ?: return -1
+        val unit = m.group(2)?.lowercase() ?: return -1
+
+        return when (unit) {
+            "m" -> num.toInt()
+            "km" -> (num * 1000.0).toInt()
+            "mi" -> (num * 1609.34).toInt()
+            "ft" -> (num * 0.3048).toInt()
+            "yd" -> (num * 0.9144).toInt()
+            else -> -1
+        }
+    }
+
+    private data class EtaClock(val hour: Int, val minute: Int, val isAm: Boolean)
+
+    private fun parseEtaClock(s: String): EtaClock? {
+        if (s.isEmpty()) return null
+        val m = CLOCK_REGEX.matcher(s)
+        if (!m.find()) return null
+
+        var h = m.group(1)?.toIntOrNull() ?: return null
+        val min = m.group(2)?.toIntOrNull() ?: return null
+        val ampm = m.group(3)?.lowercase()
+
+        val isAm = when (ampm) {
+            "am" -> true
+            "pm" -> false
+            else -> {
+                // 24-hour fallback
+                val am = h < 12
+                if (h == 0) h = 12
+                else if (h > 12) h -= 12
+                return EtaClock(h, min, am)
+            }
+        }
+        if (h == 0) h = 12
+        return EtaClock(h, min, isAm)
+    }
+
+    private fun parseEtaSeconds(s: String): Int {
+        if (s.isEmpty()) return -1
+        var sec = 0
+        var found = false
+
+        val mHr = ETA_HR_REGEX.matcher(s)
+        if (mHr.find()) {
+            val hr = mHr.group(1)?.toIntOrNull() ?: 0
+            sec += hr * 3600
+            found = true
+        }
+
+        val mMin = ETA_MIN_REGEX.matcher(s)
+        if (mMin.find()) {
+            val min = mMin.group(1)?.toIntOrNull() ?: 0
+            sec += min * 60
+            found = true
+        }
+
+        return if (found) sec else -1
+    }
+
+    private fun cleanStreetName(text: String, title: String): String {
+        var s = text.trim()
+        if (s.isBlank()) {
+            s = title.trim()
+            // Strip direction prefixes like "Head north on", "Turn left onto", "Keep right at"
+            s = s.replace(
+                Regex("(?i)^(?:head (?:north|south|east|west|toward)|turn (?:left|right|sharp left|sharp right|slight left|slight right)|take a (?:left|right)|keep (?:left|right)|continue (?:onto|on|straight)?)\\s+(?:on|onto|toward|at)?\\s*"),
+                ""
+            )
+        }
+        if (s.startsWith("toward ", ignoreCase = true)) s = s.substring(7)
+        if (s.startsWith("onto ", ignoreCase = true)) s = s.substring(5)
+        if (s.startsWith("on ", ignoreCase = true)) s = s.substring(3)
+        if (s.startsWith("in ", ignoreCase = true)) s = s.substring(3)
+
+        // Transliterate diacritics before stripping non-ASCII characters (e.g., São -> Sao)
+        s = OtcPacketBuilder.transliterateAscii(s)
+
+        // Clean to alphanumerics and clamp to 31 characters matching OtcPacketBuilder capacity
+        val sanitized = s.replace(Regex("[^0-9a-zA-Z. ]"), " ").replace(Regex("\\s+"), " ").trim()
+        return if (sanitized.length > MAX_STREET_LEN) sanitized.take(MAX_STREET_LEN).trim() else sanitized
+    }
+}
