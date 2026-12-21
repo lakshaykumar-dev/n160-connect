@@ -92,6 +92,7 @@ class RideTrackerManager private constructor(private val context: Context) {
         private const val MIN_POINT_INTERVAL_MS = 4000L
         // Bike switched on but never ridden (GPS drift only) must not become a trip
         private const val MIN_SAVE_DISTANCE_KM = 0.5
+        private const val FAMILY_SMS_INTERVAL_MS = 10 * 60 * 1000L
 
         @Volatile
         private var INSTANCE: RideTrackerManager? = null
@@ -208,36 +209,45 @@ class RideTrackerManager private constructor(private val context: Context) {
             mainHandler.removeCallbacks(tickRunnable)
             mainHandler.post(tickRunnable)
             Log.i(TAG, "Auto ride tracking started")
-            maybeSendRideStartSms()
+            sendFamilyLocationSms("started riding Pulsar N160")
+            mainHandler.removeCallbacks(familyUpdateRunnable)
+            mainHandler.postDelayed(familyUpdateRunnable, FAMILY_SMS_INTERVAL_MS)
         }
     }
 
-    private fun maybeSendRideStartSms() {
+    private val familyUpdateRunnable = object : Runnable {
+        override fun run() {
+            if (!isTracking) return
+            sendFamilyLocationSms("is riding (%.1f km so far, %.0f km/h)".format(distanceMeters / 1000.0, currentSpeedKmh))
+            mainHandler.postDelayed(this, FAMILY_SMS_INTERVAL_MS)
+        }
+    }
+
+    /** Texts the family phone a Google Maps pin, when "SMS my location during rides" is on. */
+    private fun sendFamilyLocationSms(what: String) {
         val settings = com.pulsarnav.app.data.AppSettings.getInstance(context)
         if (!settings.isAutoRideStartSmsEnabled) return
         val phone = settings.familyPhone.trim()
         if (phone.isEmpty()) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            Log.w(TAG, "SEND_SMS not granted; skipping auto ride-start SMS")
+            com.pulsarnav.app.debug.DebugLogRepository.error("FAMILY_SMS", "SMS permission not granted; location not sent")
             return
         }
         try {
             val loc = getBestQuickLocation()
             val tel = com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(context).telemetryState.value
             val link = if (loc != null) {
-                "https://maps.google.com/?q=%.6f,%.6f".format(loc.latitude, loc.longitude)
+                "https://maps.google.com/?q=%.6f,%.6f".format(java.util.Locale.US, loc.latitude, loc.longitude)
             } else {
                 "(GPS warming up)"
             }
             val rider = settings.riderName.trim().ifEmpty { "Rider" }
-            val msg = "$rider started riding Pulsar N160. Battery ${tel.batteryPercent}%. Location: $link"
-            val smsManager = context.getSystemService(android.telephony.SmsManager::class.java)
-            if (smsManager != null) {
-                smsManager.sendTextMessage(phone, null, msg, null, null)
-                Log.i(TAG, "Sent auto ride-start SMS to family contact")
-            }
+            val msg = "$rider $what. Battery ${tel.batteryPercent}%. Location: $link"
+            val smsManager = context.getSystemService(android.telephony.SmsManager::class.java) ?: return
+            smsManager.sendMultipartTextMessage(phone, null, smsManager.divideMessage(msg), null, null)
+            com.pulsarnav.app.debug.DebugLogRepository.log(com.pulsarnav.app.debug.DebugCategory.TELEPHONY, "FAMILY_SMS", "Sent location SMS: $what")
         } catch (e: Exception) {
-            Log.w(TAG, "Auto ride-start SMS failed: ${e.message}")
+            com.pulsarnav.app.debug.DebugLogRepository.error("FAMILY_SMS", "Location SMS failed", e.message ?: "")
         }
     }
 
@@ -259,7 +269,7 @@ class RideTrackerManager private constructor(private val context: Context) {
             if (!isTracking) return@post
             isTracking = false
             mainHandler.removeCallbacks(tickRunnable)
-            unregisterSensorsAndGps()
+            mainHandler.removeCallbacks(familyUpdateRunnable)
 
             val endWallMs = System.currentTimeMillis()
             val durationSec = ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L).coerceAtLeast(0L)
@@ -302,10 +312,12 @@ class RideTrackerManager private constructor(private val context: Context) {
                     resolveRideLocationsAsync(rideId, startPt, endPt)
                 }
                 Log.i(TAG, "Saved ride: %.2f km, %ds, top %.0f km/h".format(distKm, durationSec, topSpeedKmh))
+                sendFamilyLocationSms("finished riding (%.1f km)".format(distKm))
             } else {
                 Log.i(TAG, "Discarded ride under %.1f km (%.2f km, %ds)".format(MIN_SAVE_DISTANCE_KM, distKm, durationSec))
             }
 
+            unregisterSensorsAndGps()
             rideStartFix = null
             _liveState.value = LiveRideState(isRiding = false)
         }

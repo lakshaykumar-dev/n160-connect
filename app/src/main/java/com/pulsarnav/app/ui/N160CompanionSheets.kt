@@ -643,14 +643,14 @@ object N160CompanionSheets {
             setPadding(0, dp(context, 4), 0, dp(context, 4))
         })
         root.addView(TextView(context).apply {
-            text = "Use Google Maps for a live moving dot, or share a clickable pin instantly via Email, WhatsApp, or auto SMS."
+            text = "Turn on the switch and PulsarNav texts your family a Google Maps pin when a ride starts, every 10 minutes while you ride, and when it ends. Or send your current pin now below."
             setTextColor(Color.parseColor("#807C88"))
             textSize = 12.5f
             setPadding(0, 0, 0, dp(context, 14))
         })
 
         val etEmail = android.widget.EditText(context).apply {
-            hint = "Family email (e.g. mom@gmail.com)"
+            hint = "Family email"
             setText(settings.familyEmail)
             inputType = android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
             background = roundedCard(context, "#F8F7F5", "#E5E1EC", 14)
@@ -661,7 +661,7 @@ object N160CompanionSheets {
         root.addView(etEmail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val etPhone = android.widget.EditText(context).apply {
-            hint = "Family phone for SMS (e.g. +9198...)"
+            hint = "Family phone number"
             setText(settings.familyPhone)
             inputType = android.text.InputType.TYPE_CLASS_PHONE
             background = roundedCard(context, "#F8F7F5", "#E5E1EC", 14)
@@ -707,7 +707,7 @@ object N160CompanionSheets {
             setPadding(0, dp(context, 12), 0, dp(context, 8))
         }
         swRow.addView(TextView(context).apply {
-            text = "Auto-SMS family when ride starts"
+            text = "SMS my location during rides"
             setTextColor(Color.parseColor("#1D1C20"))
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
@@ -727,93 +727,15 @@ object N160CompanionSheets {
             setOnCheckedChangeListener { _, checked ->
                 saveContacts()
                 settings.isAutoRideStartSmsEnabled = checked
-                if (checked && ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-                    onFeedback("Grant SMS permission in Account → Telephony Permissions for auto-SMS")
+                if (checked && settings.familyPhone.isBlank()) {
+                    onFeedback("Add a family phone number to send location SMS")
+                } else if (checked && ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                    onFeedback("Grant SMS permission in Account → Telephony Permissions for location SMS")
                 }
             }
         }
         swRow.addView(swAutoSms)
         root.addView(swRow)
-
-        // Primary: Open Google Find My Device (Find Hub) + copy family email to clipboard for 1-paste sharing
-        root.addView(
-            MaterialButton(context).apply {
-                text = "Open Find My Device & Copy Family Email"
-                isAllCaps = false
-                cornerRadius = dp(context, 18)
-                setBackgroundColor(Color.parseColor("#8C77AD"))
-                setTextColor(Color.WHITE)
-                setOnClickListener {
-                    saveContacts()
-                    val email = settings.familyEmail.trim()
-                    if (email.isNotEmpty()) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Family Email", email))
-                    }
-                    val admIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.adm")
-                    try {
-                        if (admIntent != null) {
-                            context.startActivity(admIntent)
-                        } else {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse("https://www.google.com/android/find/")
-                                )
-                            )
-                        }
-                        onFeedback(
-                            if (email.isNotEmpty()) "Copied $email — paste in People / Share"
-                            else "Open People / Share to add your family email"
-                        )
-                    } catch (_: Exception) {
-                        onFeedback("Could not open Find My Device — try Google Maps below")
-                    }
-                    sheet.dismiss()
-                }
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 48))
-        )
-
-        // Secondary: Real 24/7 Google Maps Live Location Sharing
-        root.addView(
-            MaterialButton(context).apply {
-                text = "Open Google Maps Live Sharing"
-                isAllCaps = false
-                cornerRadius = dp(context, 16)
-                setBackgroundColor(Color.parseColor("#F1ECF6"))
-                setTextColor(Color.parseColor("#78619C"))
-                setOnClickListener {
-                    saveContacts()
-                    val email = settings.familyEmail.trim()
-                    if (email.isNotEmpty()) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Family Email", email))
-                    }
-                    val gmaps = android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://www.google.com/maps/@?api=1&map_action=map")
-                    ).apply { setPackage("com.google.android.apps.maps") }
-                    try {
-                        context.startActivity(gmaps)
-                        onFeedback("In Maps: tap Profile → Location sharing → paste email")
-                    } catch (_: Exception) {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse("https://maps.google.com/")
-                                )
-                            )
-                        }
-                    }
-                    sheet.dismiss()
-                }
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 46)).apply {
-                topMargin = dp(context, 8)
-            }
-        )
 
         // Email + WhatsApp side-by-side
         val rowBtns = LinearLayout(context).apply {
