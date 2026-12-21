@@ -40,7 +40,7 @@ class BikeBleForegroundService : Service {
         const val ACTION_START_NAV_LOCATION = "com.pulsarnav.action.START_NAV_LOCATION"
         const val ACTION_STOP_NAV_LOCATION = "com.pulsarnav.action.STOP_NAV_LOCATION"
         const val ACTION_GREET_METER = "com.pulsarnav.action.GREET_METER"
-        const val ACTION_TEST_ARROW = "com.pulsarnav.action.TEST_ARROW"
+        const val ACTION_STOP_SERVICE = "com.pulsarnav.action.STOP_SERVICE"
         const val ACTION_OPEN_FIND_BIKE = "com.pulsarnav.action.FIND_BIKE"
         const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
@@ -415,11 +415,14 @@ class BikeBleForegroundService : Service {
                     ble.sendCustomMeterMessage(text)
                 }
             }
-            ACTION_TEST_ARROW -> {
-                val ble = BajajBleManager.getInstance(applicationContext)
-                if (ble.isLinkReady) {
-                    ble.sendQuickTestArrow()
-                }
+            ACTION_STOP_SERVICE -> {
+                // Saves any ride in progress, then stops until the next ignition ON (auto-connect stays as set).
+                com.pulsarnav.app.debug.DebugLogRepository.log(com.pulsarnav.app.debug.DebugCategory.BLE, "SERVICE", "Stopped from notification")
+                BajajBleManager.getInstance(applicationContext).disconnect()
+                isRunning = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
             }
             ACTION_START_NAV_LOCATION -> {
                 isNavLocationActive = true
@@ -797,10 +800,10 @@ class BikeBleForegroundService : Service {
                 Intent(this, BikeBleForegroundService::class.java).apply { action = ACTION_GREET_METER },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val arrowIntent = PendingIntent.getService(
+            val stopIntent = PendingIntent.getService(
                 this,
                 11,
-                Intent(this, BikeBleForegroundService::class.java).apply { action = ACTION_TEST_ARROW },
+                Intent(this, BikeBleForegroundService::class.java).apply { action = ACTION_STOP_SERVICE },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val findBikeIntent = PendingIntent.getActivity(
@@ -813,8 +816,8 @@ class BikeBleForegroundService : Service {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Greet", greetIntent)
-            builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Test Arrow", arrowIntent)
             builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Find Bike", findBikeIntent)
+            builder.addAction(com.pulsarnav.app.R.drawable.ic_launcher, "Stop", stopIntent)
         }
 
         return builder.build()
