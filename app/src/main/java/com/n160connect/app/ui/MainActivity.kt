@@ -589,6 +589,7 @@ class MainActivity : AppCompatActivity() {
         updateBatteryOptimizationUi()
         updateHardwareReadinessUi()
         updateTelephonyPermissionsUi()
+        promptTripLocationOnce()
         updateSmsRejectUi()
         updateBikeInfoDisplay()
         updateQuickNavButtons()
@@ -4442,7 +4443,27 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         updateTelephonyPermissionsUi()
-        if (!granted) showFeedback("Trip log needs Location set to \"Allow all the time\"", isAlert = true)
+        if (!granted) {
+            showFeedback("Trip log needs Location set to \"Allow all the time\": Permissions > Location", isAlert = true)
+            // Android stops showing the request after it is denied; the app's settings page always works
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private var tripLocationPrompted = false
+
+    /** Once per app launch: without "Allow all the time" the trip log gets no GPS while the phone is locked. */
+    private fun promptTripLocationOnce() {
+        if (tripLocationPrompted || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED) return
+        tripLocationPrompted = true
+        MaterialAlertDialogBuilder(this, R.style.ObsidianAlertDialog)
+            .setTitle("Location for trip log")
+            .setMessage("To record trips while the phone is locked in your pocket, N160 Connect needs Location set to \"Allow all the time\".\n\nOn the next screen, choose \"Allow all the time\".")
+            .setPositiveButton("Open Settings") { _, _ -> requestBackgroundLocationIfNeeded() }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     /** Must be asked on its own, after fine location: Android 11+ sends the user to Settings for it. */
