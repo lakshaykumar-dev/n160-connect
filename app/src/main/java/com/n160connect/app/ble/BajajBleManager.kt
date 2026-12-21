@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.n160connect.app.debug.DebugLogRepository
+import com.n160connect.app.debug.DebugCategory
 import com.n160connect.app.media.MediaControlManager
 import com.n160connect.app.model.Maneuver
 import com.n160connect.app.navigation.NavigationIntentLauncher
@@ -1391,7 +1392,14 @@ class BajajBleManager private constructor(private val context: Context) {
                     playlistInfoCharacteristic = service.getCharacteristic(PLAYLIST_INFO_CHAR_UUID)
                     mediaInfoCharacteristic = service.getCharacteristic(MEDIA_INFO_CHAR_UUID)
                     favContactsCharacteristic = service.getCharacteristic(FAV_CONTACTS_CHAR_UUID)
+                    // Ride Connect looks for 0a10 in every service, not only 0010
                     buttonCharacteristic = service.getCharacteristic(BUTTON_CONTROL_CHAR_UUID)
+                        ?: gatt.services.firstNotNullOfOrNull { it.getCharacteristic(BUTTON_CONTROL_CHAR_UUID) }
+                    DebugLogRepository.bleEvent(
+                        "Meter channels found",
+                        "0110=${tbtCharacteristic != null} 0210=${generalCharacteristic != null} 0310=${missedCallCharacteristic != null} " +
+                            "0410=${alertsCharacteristic != null} 0a10=${buttonCharacteristic != null} props=${buttonCharacteristic?.properties}"
+                    )
                     recentCallsCharacteristic = service.getCharacteristic(RECENT_CALLS_CHAR_UUID)
 
                     // Condition 1 & 2 Check:
@@ -1521,6 +1529,11 @@ class BajajBleManager private constructor(private val context: Context) {
                 ctlReadPending = false
                 if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BUTTON_CONTROL_CHAR_UUID) {
                     handleControlBytes(value)
+                }
+                if (status != BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BUTTON_CONTROL_CHAR_UUID) {
+                    DebugLogRepository.logRateLimited(
+                        "ctl_read_fail", 60_000L, DebugCategory.ERROR, "BLE_RX", "Reading 0a10 failed (status=$status)"
+                    )
                 }
                 processNextWrite()
             }
@@ -1835,6 +1848,29 @@ class BajajBleManager private constructor(private val context: Context) {
             }
         }
 
+        // LCD and TFT alike (as Ride Connect): the meter asks for the missed call / alert details,
+        // we resend them and echo its counter back as the ack.
+        if (frame.missedCallGet != missedCallGetCount) {
+            missedCallGetCount = frame.missedCallGet
+            missedCallGetAckCount = frame.missedCallGet and 0xFF
+            DebugLogRepository.bleEvent("Meter asked for missed call (${frame.missedCallGet})")
+            _lastClusterAction.value = "Missed Call sync"
+            CallManager.getInstance(context).pushLatestMissedCallToCluster()
+            needsGeneralRefresh = true
+        }
+
+        if (frame.alertGet != alertGetCount) {
+            alertGetCount = frame.alertGet
+            alertGetAckCount = frame.alertGet and 0xFF
+            DebugLogRepository.bleEvent("Meter asked for alert (${frame.alertGet})")
+            _lastClusterAction.value = "Alert sync"
+            val cachedSender = lastAlertSenderName
+            if (!cachedSender.isNullOrBlank()) {
+                sendWhatsAppAlert(cachedSender, lastAlertType)
+            }
+            needsGeneralRefresh = true
+        }
+
         if (tftMode) {
             if (frame.resumeSong != resumeSongCount) {
                 resumeSongCount = frame.resumeSong
@@ -1909,27 +1945,6 @@ class BajajBleManager private constructor(private val context: Context) {
                     "Take Me Home: set Home in Settings"
                 }
                 needsTbtRefresh = true
-            }
-
-            if (frame.missedCallGet != missedCallGetCount) {
-                missedCallGetCount = frame.missedCallGet
-                missedCallGetAckCount = (missedCallGetAckCount + 1) and 0xFF
-                Log.i(TAG, "TFT switchgear: MISSED CALL GET (${frame.missedCallGet}) -> ack=$missedCallGetAckCount")
-                _lastClusterAction.value = "Missed Call sync"
-                CallManager.getInstance(context).pushLatestMissedCallToCluster()
-                needsGeneralRefresh = true
-            }
-
-            if (frame.alertGet != alertGetCount) {
-                alertGetCount = frame.alertGet
-                alertGetAckCount = (alertGetAckCount + 1) and 0xFF
-                Log.i(TAG, "TFT switchgear: ALERT GET (${frame.alertGet}) -> ack=$alertGetAckCount")
-                _lastClusterAction.value = "Alert sync"
-                val cachedSender = lastAlertSenderName
-                if (!cachedSender.isNullOrBlank()) {
-                    sendWhatsAppAlert(cachedSender, lastAlertType)
-                }
-                needsGeneralRefresh = true
             }
 
             val dialTxnChanged = frame.dialTxn != lastDialTxn
