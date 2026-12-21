@@ -461,7 +461,7 @@ class CallManager private constructor(private val context: Context) {
         )
         DebugLogRepository.telephony(
             "Call",
-            "State=$state caller=${callerName ?: "-"} num=${DebugLogRepository.maskPhoneNumber(callerNumber)} missed=$missedCount"
+            "State=$state caller=${callerName?.let { DebugLogRepository.maskPersonName(it) } ?: "-"} num=${DebugLogRepository.maskPhoneNumber(callerNumber)} missed=$missedCount"
         )
         bleManager.updateCallState(
             callState = state,

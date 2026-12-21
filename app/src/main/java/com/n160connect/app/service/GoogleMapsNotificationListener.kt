@@ -511,7 +511,7 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
         Log.i(TAG, "$channelTag alert intercepted from: ${DebugLogRepository.maskPersonName(senderTitle)}")
         DebugLogRepository.telephony(
             "$channelTag Alert",
-            "0410 queued from ${DebugLogRepository.maskPersonName(senderTitle)}"
+            "received from ${DebugLogRepository.maskPersonName(senderTitle)}"
         )
         _lastWhatsAppAlert.value = WhatsAppAlertInfo(senderTitle, alertType = alertType)
 

@@ -2409,6 +2409,7 @@ class BajajBleManager private constructor(private val context: Context) {
             dispatchGeneralPacketOnBle()
         } else {
             Log.d(TAG, "0410 alert not transmitted (linkReady=$isLinkReady, hasChar=${target != null})")
+            DebugLogRepository.bleEvent("0410 alert dropped: cluster not connected")
         }
     }
 
