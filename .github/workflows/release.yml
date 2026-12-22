@@ -85,8 +85,10 @@ jobs:
             PUBLISH_RELEASE="true"
             RELEASE_TITLE="N160 Connect ${RELEASE_TAG}"
             ASSET_BASE="N160-Connect-${RELEASE_TAG//\//-}"
-            if [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            # vX.Y.Z or vX.Y.Z-dev: name from the tag, code X*10000+Y*100+Z so every newer tag installs over the last
+            if [[ "$RELEASE_TAG" =~ ^v(([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9.]+)?)$ ]]; then
               echo "RELEASE_VERSION_NAME=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+              echo "RELEASE_VERSION_CODE=$(( BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + BASH_REMATCH[4] ))" >> "$GITHUB_ENV"
             fi
           elif [[ "$GITHUB_REF" == "refs/heads/master" ]]; then
             PUBLISH_RELEASE="true"
@@ -113,7 +115,8 @@ jobs:
               if [ "$DELTA" -lt 1 ]; then
                 DELTA=1
               fi
-              NEXT_CODE=$((BASE_VERSION_CODE + DELTA))
+              IFS='.' read -r NMAJ NMIN NPAT <<< "$NEXT_VERSION"
+              NEXT_CODE=$(( NMAJ * 10000 + NMIN * 100 + NPAT ))
               echo "RELEASE_VERSION_NAME=${NEXT_VERSION}" >> "$GITHUB_ENV"
               echo "RELEASE_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
             fi
