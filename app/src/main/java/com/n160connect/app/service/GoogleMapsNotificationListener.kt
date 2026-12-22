@@ -509,10 +509,6 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
 
         val channelTag = if (alertType == AlertType.SMS) "SMS" else "WhatsApp"
         Log.i(TAG, "$channelTag alert intercepted from: ${DebugLogRepository.maskPersonName(senderTitle)}")
-        DebugLogRepository.telephony(
-            "$channelTag Alert",
-            "received from ${DebugLogRepository.maskPersonName(senderTitle)}"
-        )
         _lastWhatsAppAlert.value = WhatsAppAlertInfo(senderTitle, alertType = alertType)
 
         val bleManager = BajajBleManager.getInstance(applicationContext)

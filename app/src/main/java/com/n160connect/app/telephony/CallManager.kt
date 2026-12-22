@@ -106,6 +106,7 @@ class CallManager private constructor(private val context: Context) {
         }
 
         isInitialized = true
+        restoreUnreadMissedCalls()
 
         try {
             val filter = android.content.IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
@@ -564,6 +565,44 @@ class CallManager private constructor(private val context: Context) {
                 }
             }
         }, 6_000L)
+    }
+
+    /**
+     * The missed count lives in memory, so a service restart used to reset it to 0 and calls missed
+     * while the bike was off never reached the meter. Seed it from the phone's unread missed calls.
+     */
+    private fun restoreUnreadMissedCalls() {
+        lookupExecutor.execute {
+            val unread = unreadMissedCallCount()
+            if (unread <= 0) return@execute
+            val raised = synchronized(stateLock) {
+                if (missedCount >= unread) false else {
+                    missedCount = unread
+                    _callInfo.value = _callInfo.value.copy(missedCallCount = unread)
+                    true
+                }
+            }
+            if (raised) {
+                DebugLogRepository.telephony("Call", "Restored $unread unread missed call(s) from the call log")
+                pushLatestMissedCallToCluster()
+            }
+        }
+    }
+
+    private fun unreadMissedCallCount(): Int {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return 0
+        return try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls._ID),
+                "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.NEW} = 1",
+                arrayOf(CallLog.Calls.MISSED_TYPE.toString()),
+                null
+            )?.use { it.count } ?: 0
+        } catch (e: Exception) {
+            Log.w(TAG, "Unread missed-call query failed: ${e.message}")
+            0
+        }
     }
 
     fun pushLatestMissedCallToCluster() {

@@ -2409,7 +2409,8 @@ class BajajBleManager private constructor(private val context: Context) {
             dispatchGeneralPacketOnBle()
         } else {
             Log.d(TAG, "0410 alert not transmitted (linkReady=$isLinkReady, hasChar=${target != null})")
-            DebugLogRepository.bleEvent("0410 alert dropped: cluster not connected")
+            // Bike off: every chat message would land here, so only log the unexpected case
+            if (isLinkReady) DebugLogRepository.bleEvent("0410 alert dropped: meter has no alerts channel")
         }
     }
 
