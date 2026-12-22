@@ -209,12 +209,29 @@ class DataVaultUiController(
                     manager.exportVaultToFile(passphrase, allowUnencrypted = allowUnencrypted)
                 }
                 Log.i("N160Connect", "Vault file created: ${file.absolutePath}, size=${file.length()} bytes")
-                val chooser = manager.createVaultShareIntent(file)
-                activity.startActivity(chooser)
-                onFeedback(
-                    if (passphrase != null) "Encrypted .pnav vault exported" else "Plaintext .pnav.json vault exported",
-                    false
-                )
+                val savedName = try {
+                    withContext(Dispatchers.IO) { manager.saveVaultToDownloads(file) }
+                } catch (e: Exception) {
+                    Log.w("N160Connect", "Save to Downloads failed, falling back to share", e)
+                    null
+                }
+                if (savedName != null) {
+                    MaterialAlertDialogBuilder(activity)
+                        .setTitle("Backup saved")
+                        .setMessage("Saved to Downloads as $savedName.\n\nTo restore, tap Import and pick this file from Downloads.")
+                        .setPositiveButton("OK", null)
+                        .setNeutralButton("Share") { _, _ ->
+                            activity.startActivity(manager.createVaultShareIntent(file))
+                        }
+                        .show()
+                    onFeedback("Backup saved to Downloads", false)
+                } else {
+                    activity.startActivity(manager.createVaultShareIntent(file))
+                    onFeedback(
+                        if (passphrase != null) "Encrypted .pnav vault exported" else "Plaintext .pnav.json vault exported",
+                        false
+                    )
+                }
             } catch (e: Throwable) {
                 Log.e("N160Connect", "Export failed", e)
                 onFeedback("Export failed: ${e.message}", true)

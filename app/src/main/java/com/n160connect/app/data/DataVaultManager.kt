@@ -302,6 +302,33 @@ class DataVaultManager private constructor(private val context: Context) {
     }
 
     /**
+     * Copies an exported backup into the phone's public Downloads folder.
+     * Returns the file name, or null below Android 10 (no MediaStore.Downloads; caller falls back to sharing).
+     */
+    fun saveVaultToDownloads(file: File): String? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return null
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw java.io.IOException("Could not create the file in Downloads")
+        try {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw java.io.IOException("Could not write to Downloads")
+            values.clear()
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return file.name
+    }
+
+    /**
      * Builds an Android Intent for Quick Share, Drive, Files, or WhatsApp.
      */
     fun createVaultShareIntent(file: File): Intent {

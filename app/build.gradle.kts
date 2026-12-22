@@ -18,8 +18,8 @@ android {
         val ciVersionCode = System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull()
         val ciVersionName = System.getenv("RELEASE_VERSION_NAME")?.takeIf { it.isNotBlank() }
 
-        versionCode = ciVersionCode ?: 10600
-        versionName = ciVersionName ?: "1.6.0"
+        versionCode = ciVersionCode ?: 10601
+        versionName = ciVersionName ?: "1.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
