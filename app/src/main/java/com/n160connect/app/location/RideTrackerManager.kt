@@ -98,6 +98,7 @@ class RideTrackerManager private constructor(private val context: Context) {
         private const val STOP_RADIUS_M = 50f                   // staying within this counts as not moving
         private const val STOP_ALERT_MIN_RIDE_M = 500.0         // only after the ride has really started
         private const val FAMILY_UPDATE_MIN_MOVE_M = 100.0      // 10-minute update only if moved this far since the last one
+        private const val SPEED_ALERT_READINGS = 3              // GPS fixes over the limit in a row before texting (~6 s)
         private const val MAX_PLAUSIBLE_SPEED_MPS = 70.0        // ~250 km/h; faster jumps between fixes are GPS glitches
 
         @Volatile
@@ -135,6 +136,7 @@ class RideTrackerManager private constructor(private val context: Context) {
     private var rideStartFix: Location? = null
     private var familyUpdateLastDistanceM = 0.0
     private var lastSpeedAlertMs = 0L
+    private var overLimitReadings = 0
     private var stopAnchor: Location? = null
     private var stopAnchorMs = 0L
     private var stopAlertSent = false
@@ -216,6 +218,7 @@ class RideTrackerManager private constructor(private val context: Context) {
             rideStartFix = getBestQuickLocation()
             familyUpdateLastDistanceM = 0.0
             lastSpeedAlertMs = 0L
+            overLimitReadings = 0
             stopAnchor = null
             stopAlertSent = false
             lastPointSavedMs = 0L
@@ -256,8 +259,13 @@ class RideTrackerManager private constructor(private val context: Context) {
     private fun checkSpeedAlert(speedKmh: Double) {
         val limit = com.n160connect.app.data.AppSettings.getInstance(context).familySpeedAlertKmh
         val now = SystemClock.elapsedRealtime()
-        if (limit <= 0 || speedKmh <= limit) return
-        // Immediately on crossing the limit; then at most once per cooldown so a fast stretch isn't dozens of SMS
+        if (limit <= 0 || speedKmh <= limit) {
+            overLimitReadings = 0
+            return
+        }
+        // One GPS spike must not text the family: wait for a few readings in a row over the limit,
+        // then at most once per cooldown so a fast stretch isn't dozens of SMS
+        if (++overLimitReadings < SPEED_ALERT_READINGS) return
         if (lastSpeedAlertMs == 0L || now - lastSpeedAlertMs >= SPEED_ALERT_COOLDOWN_MS) {
             lastSpeedAlertMs = now
             sendFamilyLocationSms("is riding at %.0f km/h, over the %d km/h limit".format(speedKmh, limit), alert = true)
