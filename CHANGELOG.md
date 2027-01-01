@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.7.0] - 2027-01-02
 
 ### Added
 - Trip map: every trip opens on an OpenStreetMap map with speed colours, speed and height graphs, moving time, climb, and replay. Tap the line to see the time and speed there.
