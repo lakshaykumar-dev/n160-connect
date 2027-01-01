@@ -963,14 +963,14 @@ object TftMapMathAndParser {
     }
 }
 
-class OsmTileCache(private val context: Context) {
+class OsmTileCache(private val context: Context, ramTiles: Int = 48) {
 
     private data class TileFailure(
         val attempts: Int,
         val retryAfterElapsedMs: Long
     )
 
-    private val ramCache = object : LruCache<String, Bitmap>(48) {}
+    private val ramCache = object : LruCache<String, Bitmap>(ramTiles) {}
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val failedTiles = ConcurrentHashMap<String, TileFailure>()
     private val fetchExecutor = Executors.newFixedThreadPool(3) { r ->

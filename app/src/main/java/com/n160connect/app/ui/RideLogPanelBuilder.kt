@@ -130,6 +130,24 @@ object RideLogPanelBuilder {
         }
         header.addView(titleCol)
         header.addView(btnPreview)
+        val btnMap = MaterialButton(activity).apply {
+            text = "Map"
+            isAllCaps = false
+            textSize = 12f
+            cornerRadius = dp(12)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#78619C"))
+            setTextColor(Color.WHITE)
+            insetTop = 0
+            insetBottom = 0
+            minimumHeight = dp(36)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            contentDescription = "Show trips on a map"
+        }
+        header.addView(btnMap, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(8) })
         rootContainer.addView(header)
 
         // Subtle divider
@@ -148,6 +166,23 @@ object RideLogPanelBuilder {
         }
         scroll.addView(body)
         rootContainer.addView(scroll)
+
+        // Shown only while a ride is being recorded
+        val liveCard = TextView(activity).apply {
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            background = roundedBg("#2F6F56", null, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setOnClickListener { activity.startActivity(TripMapActivity.liveIntent(activity)) }
+        }
+        body.addView(
+            liveCard,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        )
 
         // Summary stats card
         val summaryCard = LinearLayout(activity).apply {
@@ -215,8 +250,7 @@ object RideLogPanelBuilder {
         }
         body.addView(listContainer)
 
-        fun filterRides(rides: List<SavedRide>): List<SavedRide> {
-            if (activeFilter == RideFilter.ALL) return rides
+        fun filterStartMs(): Long {
             val startOfToday = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
@@ -224,11 +258,18 @@ object RideLogPanelBuilder {
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
             return when (activeFilter) {
-                RideFilter.TODAY -> rides.filter { it.startTimeMs >= startOfToday }
-                RideFilter.WEEK -> rides.filter { it.startTimeMs >= startOfToday - 6L * 24L * 60L * 60L * 1000L }
-                RideFilter.ALL -> rides
+                RideFilter.TODAY -> startOfToday
+                RideFilter.WEEK -> startOfToday - 6L * 24L * 60L * 60L * 1000L
+                RideFilter.ALL -> 0L
             }
         }
+
+        fun filterRides(rides: List<SavedRide>): List<SavedRide> {
+            val since = filterStartMs()
+            return rides.filter { it.startTimeMs >= since }
+        }
+
+        btnMap.setOnClickListener { activity.startActivity(TripMapActivity.allIntent(activity, filterStartMs())) }
 
         fun makeLocationRow(dot: String, dotColorHex: String, label: String, topMarginDp: Int = 0): LinearLayout =
             LinearLayout(activity).apply {
@@ -274,7 +315,7 @@ object RideLogPanelBuilder {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { N160CompanionSheets.showTripReplaySheet(activity, ride) }
+                setOnClickListener { activity.startActivity(TripMapActivity.rideIntent(activity, ride.id)) }
             }
 
             val topRow = LinearLayout(activity).apply {
@@ -347,7 +388,7 @@ object RideLogPanelBuilder {
             })
 
             card.addView(TextView(activity).apply {
-                text = "Tap to replay GPS route →"
+                text = "Tap for map and replay →"
                 setTextColor(Color.parseColor("#78619C"))
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
@@ -485,6 +526,16 @@ object RideLogPanelBuilder {
         activity.lifecycleScope.launch {
             maintenanceManager.status.collectLatest { status ->
                 tvSubtitle.text = "Current ODO: %.1f km · Auto-updates after trips".format(status.totalOdometerKm)
+            }
+        }
+        activity.lifecycleScope.launch {
+            rideManager.liveState.collectLatest { live ->
+                liveCard.visibility = if (live.isRiding) View.VISIBLE else View.GONE
+                if (live.isRiding) {
+                    liveCard.text = "Riding now · %.1f km · %s\nOpen live map →".format(
+                        live.distanceKm, formatRideDuration(live.durationSec)
+                    )
+                }
             }
         }
         activity.lifecycleScope.launch {

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- Trip map: every trip opens on an OpenStreetMap map with speed colours, speed and height graphs, moving time, climb, and replay. Tap the line to see the time and speed there.
+- Live map of the ride in progress, and a map of all trips in the selected period.
+- Save a trip as a GPX file.
+- New rides keep a detailed track on the phone (`trip_tracks`), so the line follows the road. Tracks are not uploaded; only map tiles are downloaded.
+
 ## [1.5.0-dev] - 2026-12-21
 
 ### Changed

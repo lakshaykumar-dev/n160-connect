@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -143,6 +144,8 @@ class RideTrackerManager private constructor(private val context: Context) {
     private var lastPointSavedMs = 0L
     private var fixCount = 0
     private val trackPoints = mutableListOf<RideTrackPoint>()
+    private val mapTrack = TripTrackRecorder()
+    private val mapTrackDir = File(context.filesDir, "trip_tracks")
     private val geocodingInFlight = mutableSetOf<String>()
 
     private val tickRunnable = object : Runnable {
@@ -224,6 +227,7 @@ class RideTrackerManager private constructor(private val context: Context) {
             lastPointSavedMs = 0L
             fixCount = 0
             trackPoints.clear()
+            mapTrack.clear()
 
             registerSensorsAndGps()
             tripLog("Trip started | gps=${locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true} " +
@@ -366,9 +370,11 @@ class RideTrackerManager private constructor(private val context: Context) {
                     fromLocation = startPt?.let { formatCoordShort(it.first, it.second) },
                     toLocation = endPt?.let { formatCoordShort(it.first, it.second) }
                 )
-                val updated = (listOf(ride) + _savedRides.value).take(MAX_SAVED_RIDES)
+                val all = listOf(ride) + _savedRides.value
+                val updated = all.take(MAX_SAVED_RIDES)
                 _savedRides.value = updated
                 saveRides(updated)
+                saveMapTrack(rideId, mapTrack.snapshot(), droppedIds = all.drop(MAX_SAVED_RIDES).map { it.id })
                 if (startPt != null || endPt != null) {
                     resolveRideLocationsAsync(rideId, startPt, endPt)
                 }
@@ -391,7 +397,32 @@ class RideTrackerManager private constructor(private val context: Context) {
         val updated = _savedRides.value.filterNot { it.id == id }
         _savedRides.value = updated
         saveRides(updated)
+        ioScope.launch { mapTrackFile(id).delete() }
     }
+
+    private fun mapTrackFile(rideId: String) = File(mapTrackDir, "$rideId.csv")
+
+    private fun saveMapTrack(rideId: String, points: List<RideTrackPoint>, droppedIds: List<String>) {
+        ioScope.launch {
+            try {
+                droppedIds.forEach { mapTrackFile(it).delete() }
+                if (points.size < 2) return@launch
+                mapTrackDir.mkdirs()
+                mapTrackFile(rideId).writeText(TripTrack.encode(points))
+            } catch (e: Exception) {
+                // The ride itself is already saved; its map falls back to the summary points
+                Log.w(TAG, "Map track not saved: ${e.message}")
+            }
+        }
+    }
+
+    /** Track of the ride in progress. Call on the main thread. */
+    fun liveMapTrack(): List<RideTrackPoint> = mapTrack.snapshot()
+
+    /** Detailed track from the phone's storage; older rides only have their summary points. Reads a file. */
+    fun loadMapTrack(ride: SavedRide): List<RideTrackPoint> =
+        runCatching { TripTrack.decode(mapTrackFile(ride.id).readText()) }.getOrNull()
+            ?.takeIf { it.size >= 2 } ?: ride.points
 
     fun resolveMissingLocationsAsync() {
         val pending = _savedRides.value.filter { r ->
@@ -583,6 +614,19 @@ class RideTrackerManager private constructor(private val context: Context) {
         }
 
         val nowMs = SystemClock.elapsedRealtime()
+        // Time of the fix, not of its arrival: with the screen off Android can deliver several at once
+        val fixOffsetMs = loc.elapsedRealtimeNanos / 1_000_000L - startElapsedMs
+        if (fixOffsetMs >= 0L) {
+            mapTrack.add(
+                lat = loc.latitude,
+                lng = loc.longitude,
+                speedKmh = if (loc.hasSpeed()) speedKmh.toFloat() else null,
+                elevationM = currentElevationM,
+                offsetMs = fixOffsetMs,
+                accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
+                isGps = loc.provider == LocationManager.GPS_PROVIDER
+            )
+        }
         val shouldRecordPoint = trackPoints.isEmpty() ||
             (prev != null && prev.distanceTo(loc) >= MIN_POINT_DISTANCE_M) ||
             (nowMs - lastPointSavedMs) >= MIN_POINT_INTERVAL_MS
